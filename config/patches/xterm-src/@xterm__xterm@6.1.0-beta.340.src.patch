@@ -2051,7 +2051,7 @@ index 70e9c3a6d130d687b7f6c70ca8e8b518a8bee654..7d0ecdbccfb6039475ab1e47b7799da0
        ` color: ${colors.cursorAccent.css} !important;` +
        `}` +
 diff --git a/src/browser/renderer/dom/DomRendererRowFactory.ts b/src/browser/renderer/dom/DomRendererRowFactory.ts
-index 6ae089a4387de14488f39f5dab7024cffdcd9d10..9deba6019223f2e26bcf7534fc43eae2522b89ae 100644
+index 6ae089a4387de14488f39f5dab7024cffdcd9d10..d029ade31c67ec52674475ade73552fbf38a23d7 100644
 --- a/src/browser/renderer/dom/DomRendererRowFactory.ts
 +++ b/src/browser/renderer/dom/DomRendererRowFactory.ts
 @@ -15,7 +15,7 @@ import { JoinedCellData } from '../../services/CharacterJoinerService';
@@ -2077,6 +2077,15 @@ index 6ae089a4387de14488f39f5dab7024cffdcd9d10..9deba6019223f2e26bcf7534fc43eae2
  
  export class DomRendererRowFactory {
    private _workCell: CellData = new CellData();
+@@ -174,7 +181,7 @@ export class DomRendererRowFactory {
+       });
+ 
+       // get chars to render for this cell
+-      let chars = cell.getChars() || WHITESPACE_CELL_CHAR;
++      let chars = cell.isInvisible() ? WHITESPACE_CELL_CHAR : cell.getChars() || WHITESPACE_CELL_CHAR;
+       if (chars === ' ' && (cell.isUnderline() || cell.isOverline())) {
+         chars = '\xa0';
+       }
 @@ -354,6 +361,13 @@ export class DomRendererRowFactory {
          bgColorMode = temp2;
        }
