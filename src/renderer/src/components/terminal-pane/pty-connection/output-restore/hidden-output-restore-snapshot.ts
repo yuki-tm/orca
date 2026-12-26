@@ -32,6 +32,7 @@ import { HIDDEN_OUTPUT_RESTORE_UNAVAILABLE_WARNING } from './hidden-output-resto
 import { shouldWritePtyOutputForeground } from '../output/foreground-output-visibility'
 import { restoredSnapshotPaintsPrintableContent } from '../../snapshots/restored-snapshot-coverage'
 import { recordTerminalFreezeBreadcrumb } from '../../render-health/diagnostics/terminal-freeze-breadcrumbs'
+import { insertNormalScreenImages, readSnapshotImages } from './hidden-output-restore-images'
 
 import type { ConnectPanePtySession } from '../connect-pane-pty-session'
 import type { PtyBufferSnapshot } from '../../pty-transport/pty-transport-types'
@@ -118,6 +119,8 @@ export function bindHiddenOutputRestoreSnapshot(session: ConnectPanePtySession):
     const hasSnapshotDimensions = hasPositiveTerminalDimensions(snapshot.cols, snapshot.rows)
     let skippedAltFrame = false
     try {
+      const pendingImages = readSnapshotImages(session, restorePtyId, snapshot)
+      const images = pendingImages && (await pendingImages)
       await session.structuralReplayCoordinator.run(
         async () => {
           if (
@@ -179,10 +182,12 @@ export function bindHiddenOutputRestoreSnapshot(session: ConnectPanePtySession):
             session.writeReplayData(RESET_AFTER_BYTE_GAP)
             session.requestRemoteProgramRedraw('restore-imageless')
           } else {
-            for (const replayChunk of buildMainModelSnapshotReplayWrites(snapshot, {
+            const replayWrites = buildMainModelSnapshotReplayWrites(snapshot, {
               skipAltFrame: skippedAltFrame,
               paneOnAlternateScreen: session.isPaneOnAlternateScreen()
-            })) {
+            })
+            const normalImages = images?.normal ?? []
+            for (const replayChunk of insertNormalScreenImages(replayWrites, normalImages)) {
               session.writeReplayData(replayChunk)
             }
           }
@@ -203,6 +208,12 @@ export function bindHiddenOutputRestoreSnapshot(session: ConnectPanePtySession):
           session.writeReplayEpilogue(postReplayReset)
           // The image cannot carry palette mutations the program made while this pane missed its bytes.
           writeTerminalColorState(session.pane.terminal, snapshot.colorState)
+          let textParsed: Promise<void> | null = null
+          if (images && images.later.length > 0) {
+            // Why before the images: decoding them must not hold back the fit or the live output.
+            textParsed = waitForTerminalReplayWritesParsed(session.pane.terminal)
+            images.later.forEach((command) => session.writeReplayData(command))
+          }
           if (snapshot.pendingEscapeTailAnsi) {
             // Why last: snapshot taken mid-escape; re-arm as the FINAL replay write (any later ESC aborts it) so the live tail completes it, not render literally (Bug E / #7329).
             session.writeReplayData(snapshot.pendingEscapeTailAnsi)
@@ -218,7 +229,7 @@ export function bindHiddenOutputRestoreSnapshot(session: ConnectPanePtySession):
             )
           }
           recordTerminalOutput(session.pane.terminal)
-          await waitForTerminalReplayWritesParsed(session.pane.terminal)
+          await (textParsed ?? waitForTerminalReplayWritesParsed(session.pane.terminal))
           if (session.deps.isVisibleRef.current) {
             presentPaneViewport(session.pane)
             recordTerminalFreezeBreadcrumb('stale-pixel-restore-present', {

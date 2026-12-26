@@ -4,7 +4,6 @@ import { splitAtAlternateScreenEntry } from '../../../../../../shared/terminal/p
 import { terminalHasStoredInlineImages } from '@/lib/pane-manager/terminal-rendering/pane-inline-images'
 import { primeTerminalImageAddon } from '@/lib/pane-manager/terminal-rendering/terminal-image-addon-loader'
 import { useAppStore } from '@/store/index'
-import type { ManagedPane } from '@/lib/pane-manager/pane-manager-types'
 import { hasPlaceholderCells, readPlaceholderImageIds } from './placeholder-image-ids'
 import type { ReattachPayloadContext } from './reattach-payload-context'
 import type { ReattachPayloadSession } from './reattach-payload-session'
@@ -20,17 +19,15 @@ type NamedPlaceholderImages = {
   laterIds: number[]
 }
 
-/** Which lost images a replay's placeholder cells name; null when none can be brought back. */
-function namePlaceholderImages(
-  pane: ManagedPane,
+/** Which images a replay's placeholder cells name; null when none can be brought back. */
+export function namePlaceholderImages(
   ptyId: string,
   writes: string[]
 ): NamedPlaceholderImages | null {
   if (
     !writes.some(hasPlaceholderCells) ||
     isRemoteRuntimePtyId(ptyId) ||
-    !resolveTerminalInlineImagesEnabled(useAppStore.getState().settings?.terminalInlineImages) ||
-    terminalHasStoredInlineImages(pane.terminal)
+    !resolveTerminalInlineImagesEnabled(useAppStore.getState().settings?.terminalInlineImages)
   ) {
     return null
   }
@@ -48,18 +45,23 @@ function namePlaceholderImages(
   }
 }
 
-async function writePlaceholderImages(
-  session: ImageReplaySession,
-  ctx: ReattachPayloadContext,
-  imageIds: number[]
-): Promise<void> {
+export async function readPlaceholderImages(ptyId: string, imageIds: number[]): Promise<string[]> {
   const commands = await window.api.pty
-    .getPlaceholderImages(ctx.ptyId, imageIds)
+    .getPlaceholderImages(ptyId, imageIds)
     .catch((): string[] => [])
   if (commands.length > 0) {
     // A reloaded window replays before its image decoder has loaded.
     await primeTerminalImageAddon()
   }
+  return commands
+}
+
+async function writePlaceholderImages(
+  session: ImageReplaySession,
+  ctx: ReattachPayloadContext,
+  imageIds: number[]
+): Promise<void> {
+  const commands = await readPlaceholderImages(ctx.ptyId, imageIds)
   if (ctx.isCurrentReattachPayload()) {
     commands.forEach((command) => session.writeReplayData(command))
   }
@@ -80,7 +82,9 @@ export function createPlaceholderImageReplay(
   let heldEscapeTail = ''
 
   const writeReplayText = (writes: string[]): Promise<boolean> | null => {
-    const images = namePlaceholderImages(session.pane, ctx.ptyId, writes)
+    const images = terminalHasStoredInlineImages(session.pane.terminal)
+      ? null
+      : namePlaceholderImages(ctx.ptyId, writes)
     laterIds = images?.laterIds ?? []
     if (!images || images.normalIds.length === 0) {
       writes.forEach((write) => session.writeReplayData(write))

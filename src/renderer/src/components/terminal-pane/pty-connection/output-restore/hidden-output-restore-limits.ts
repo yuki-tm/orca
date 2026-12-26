@@ -2,6 +2,8 @@ export const HIDDEN_OUTPUT_RESTORE_PENDING_CHARS = 512 * 1024
 export const HIDDEN_OUTPUT_RESTORE_DEFERRED_RETRY_MS = 50
 export const HIDDEN_OUTPUT_RESTORE_DEFERRED_RETRY_MAX = 3
 export const HIDDEN_OUTPUT_RESTORE_FOREGROUND_TIMEOUT_MS = 750
+// The text must not wait long for a slow image read.
+export const HIDDEN_OUTPUT_RESTORE_IMAGE_READ_TIMEOUT_MS = 500
 // Restore replay can starve ACKs and generate its own drop markers; suppress repeat fetches, pass live bytes and heal once after flood quiets (rc.7.perf).
 export const HIDDEN_OUTPUT_RESTORE_FLOOD_SUPPRESS_MS = 2000
 // Bound each task’s refetch loop so live bytes can resume under sustained backpressure.
