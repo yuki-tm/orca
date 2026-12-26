@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// Drives a sandboxed Orca dev build over CDP. Usage: ../SKILL.md
-import { execFileSync, spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   copyFileSync,
   existsSync,
@@ -9,7 +8,6 @@ import {
   openSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync
 } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -36,6 +34,7 @@ const { values: opt, positionals } = parseArgs({
     text: { type: 'string' },
     placeholder: { type: 'string' },
     within: { type: 'string' },
+    hover: { type: 'string' },
     nth: { type: 'string' },
     gone: { type: 'boolean' },
     button: { type: 'string' },
@@ -50,6 +49,18 @@ function fail(message) {
 }
 
 const git = (cwd, ...argv) => execFileSync('git', argv, { cwd, encoding: 'utf8' }).trim()
+
+function mainSourceHash() {
+  const sources = ['src', 'config', 'electron.vite.config.ts', 'package.json', 'pnpm-lock.yaml']
+  const listed = ['ls-files', '-co', '--exclude-standard', '--', ...sources, ':!src/renderer']
+  const options = { cwd: root, encoding: 'utf8', maxBuffer: 2 ** 26 }
+  const files = execFileSync('git', listed, options)
+    .split('\n')
+    .filter((file) => file && existsSync(path.join(root, file)))
+  const input = files.join('\n')
+  const blobs = execFileSync('git', ['hash-object', '--stdin-paths'], { ...options, input })
+  return createHash('sha1').update(input).update(blobs).digest('hex')
+}
 
 function processStart(pid) {
   try {
@@ -92,6 +103,9 @@ function readInstance() {
 }
 
 async function connect(instance) {
+  // Set before Playwright loads: it leaves a temp folder here per command, and stop deletes them.
+  process.env.TMPDIR = path.join(stateDir, 'tmp')
+  mkdirSync(process.env.TMPDIR, { recursive: true })
   const { chromium } = createRequire(path.join(root, 'package.json'))('playwright-core')
   const browser = await chromium.connectOverCDP(instance.cdpUrl, { timeout: 10_000 })
   const page = browser
@@ -133,40 +147,63 @@ async function seedApp(page) {
       throw new Error(added.error)
     }
   }, seedRepo)
-  // Answers the agent auto-update card before it can cover the sidebar, and keeps updates off.
   await page.evaluate(() => window.api.agentCliAutoUpdate.answerCard('remind'))
   await page.getByRole('option', { name: /^main\b/ }).waitFor()
 }
 
-async function start() {
-  const launcher = process.env.ORCA_VERIFY_LAUNCHER
-  if (!launcher) {
-    fail('set ORCA_VERIFY_LAUNCHER to a sandbox launcher; a bare dev build edits ~/.claude')
+// A new HOME alone is not enough: CLAUDE_CONFIG_DIR and CODEX_HOME point past it, and systemd can
+// hold the terminal daemon where stop cannot reach it.
+function sandboxCommand() {
+  if (process.env.ORCA_VERIFY_LAUNCHER) {
+    return [process.env.ORCA_VERIFY_LAUNCHER]
   }
+  if (spawnSync('bwrap', ['--ro-bind', '/', '/', '--unshare-pid', 'true']).status !== 0) {
+    fail('no working sandbox: install bubblewrap (bwrap), or set ORCA_VERIFY_LAUNCHER')
+  }
+  const { XAUTHORITY, XDG_RUNTIME_DIR } = process.env
+  const kept = ['PATH', 'USER', 'LANG', 'DISPLAY', 'XAUTHORITY'].filter((key) => process.env[key])
+  const fixed =
+    '--ro-bind / / --dev-bind /dev /dev --proc /proc --tmpfs /tmp ' +
+    '--ro-bind-try /tmp/.X11-unix /tmp/.X11-unix --unshare-pid --die-with-parent --clearenv'
+  return [
+    'bwrap',
+    ...fixed.split(' '),
+    ...(XDG_RUNTIME_DIR ? ['--tmpfs', XDG_RUNTIME_DIR] : []),
+    ...(XAUTHORITY ? ['--ro-bind-try', XAUTHORITY, XAUTHORITY] : []),
+    '--bind',
+    root,
+    root,
+    ...kept.flatMap((key) => ['--setenv', key, process.env[key]])
+  ]
+}
+
+async function start() {
   if (readState()) {
     fail('this worktree already has an instance; run doctor to use it or stop to end it')
   }
+  const sandbox = sandboxCommand()
   rmSync(stateDir, { recursive: true, force: true })
   createSeedRepo()
   const runId = `${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}-${randomBytes(2).toString('hex')}`
-  const home = `/tmp/orca-verify-${runId}`
   // /tmp keeps the profile's Unix sockets under the 108-byte path limit.
+  const home = `/tmp/orca-verify-${runId}`
   // X11: a Wayland compositor sends no frames to a hidden window, so clicks and screenshots hang.
-  // The bash profile keeps the user and host name out of screenshots.
+  // Without the SKIP flag, pnpm dev clears caches and old generated files in other worktrees.
   const boot = `
     mkdir -p "$1" || exit 1
     printf '%s\\n' 'unset PROMPT_COMMAND' "PS1='$ '" > "$1/.bash_profile"
     unset WAYLAND_DISPLAY XDG_CONFIG_HOME XDG_DATA_HOME
-    export HOME="$1" XDG_SESSION_TYPE=x11
+    export HOME="$1" SHELL="$(command -v bash)" XDG_SESSION_TYPE=x11
+    export ORCA_BACKGROUND_LAUNCH=1 ORCA_SKIP_DEV_STORAGE_RECLAIM=1 ORCA_TELEMETRY_DISABLED=1
     exec pnpm dev --worktree-profile`
   const log = openSync(logPath, 'w')
   // The outer sh stays as parent: a sandbox that dies with its parent would end when start returns.
-  const keeper = ['-c', '"$@"; exit $?', 'verify-orca', launcher, 'sh', '-c', boot, 'sh', home]
+  const keeper = ['-c', '"$@"; exit $?', 'verify-orca', ...sandbox, 'sh', '-c', boot, 'sh', home]
+  const sources = mainSourceHash()
   const child = spawn('sh', keeper, {
     cwd: root,
     detached: true,
-    stdio: ['ignore', log, log],
-    env: { ...process.env, ORCA_BACKGROUND_LAUNCH: '1' }
+    stdio: ['ignore', log, log]
   })
   child.on('error', (error) => fail(`launcher did not start: ${error.message}`))
   await sleep(300)
@@ -176,7 +213,7 @@ async function start() {
     pid: child.pid,
     started: processStart(child.pid),
     startedAt: Date.now(),
-    head: git(root, 'rev-parse', 'HEAD'),
+    sources,
     evidence: path.join(evidenceRoot, runId)
   }
   writeFileSync(statePath, JSON.stringify(state, null, 2))
@@ -191,7 +228,6 @@ async function start() {
     const instance = readInstance()
     if (instance) {
       try {
-        // A page that reloads after bundling can swallow a CDP reply, so every attempt has a deadline.
         const page = await withDeadline(connect(instance), 15_000, 'connecting')
         if (await withDeadline(sessionReady(page), 5000, 'reading the session')) {
           writeFileSync(statePath, JSON.stringify({ ...state, instance }, null, 2))
@@ -214,20 +250,12 @@ async function doctor() {
   const state = requireState()
   const page = await connect(state.instance ?? fail('start did not finish; run stop'))
   const paths = await page.evaluate(() => window.__store.getState().repos.map((repo) => repo.path))
-  const changed = git(root, 'ls-files', '-mo', '--exclude-standard', '--', 'src', 'config')
-    .split('\n')
-    .filter((file) => file && !file.startsWith('src/renderer/'))
-    .filter((file) => {
-      const full = path.join(root, file)
-      return !existsSync(full) || statSync(full).mtimeMs > state.startedAt
-    })
   const checks = [
     ['process we started is alive', true],
     ['window belongs to this run', paths.some((entry) => entry.startsWith(`${state.home}/`))],
     ['seeded project is loaded', paths.includes(seedRepo)],
     ['workspace session is ready', await sessionReady(page)],
-    ['built from the current commit', state.head === git(root, 'rev-parse', 'HEAD')],
-    [`main process code unchanged since launch ${changed.join(' ')}`.trim(), changed.length === 0]
+    ['main process code is what was launched', state.sources === mainSourceHash()]
   ]
   for (const [label, ok] of checks) {
     console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}`)
@@ -237,7 +265,6 @@ async function doctor() {
   }
 }
 
-// "/^main/i" is a regular expression; anything else is literal text.
 function matcher(value) {
   const regex = value?.match(/^\/(.*)\/(i?)$/)
   return regex ? new RegExp(regex[1], regex[2]) : value
@@ -274,7 +301,6 @@ function evidencePath(state, name, extension) {
 
 const drives = {
   click: (page) => target(page).click({ button: opt.button }),
-  hover: (page) => target(page).hover(),
   fill: (page) => target(page).fill(args.join(' ')),
   press: (page) => page.keyboard.press(args[0]),
   type: (page) => page.keyboard.type(args.join(' '), { delay: 10 }),
@@ -304,6 +330,9 @@ async function drive() {
   const page = await connect(state.instance ?? fail('start did not finish; run stop'))
   await page.setViewportSize(VIEWPORT)
   await keepPainting(page)
+  if (opt.hover) {
+    await page.locator(opt.hover).hover()
+  }
   await drives[command](page, state)
 }
 
@@ -365,7 +394,6 @@ if (!run) {
 try {
   const limit = command === 'start' ? 400_000 : Number(opt.timeout ?? STEP_MS) + 40_000
   await withDeadline(run(), limit, command)
-  // Exit instead of closing: closing a CDP browser would quit the app.
   process.exit(0)
 } catch (error) {
   fail(error.message)
