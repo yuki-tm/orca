@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks the hidden-restore model and replays its findings on the real code. SKILL.md explains the output.
+// Checks the hidden-restore model and replays its orders on the real code. SKILL.md explains the output.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -25,13 +25,6 @@ const INVARIANTS = [
   'WaitingOutputHasALimit',
   'LostPicturesAreAskedFor'
 ]
-const FINDINGS = [
-  'abandoned-replay',
-  'repaint-during-restore',
-  'deadline-after-reveal',
-  'sentinel-during-restore'
-]
-const without = (finding) => FINDINGS.filter((name) => name !== finding)
 const SMALLEST = {
   MaxOut: 3,
   MaxHides: 2,
@@ -50,8 +43,7 @@ const SMALLEST = {
   TailReplay: false,
   InactiveSplit: false,
   CanDispose: false,
-  Broken: 'none',
-  Fixes: FINDINGS
+  Broken: 'none'
 }
 
 // `fails` names the invariant a run must break; a run without it must pass.
@@ -67,41 +59,31 @@ const RUNS = [
   { name: 'waiting-questions', bounds: { KeptQueries: true } },
 
   {
-    name: 'finding-abandoned-replay',
-    bounds: { MaxHides: 1, MaxOthers: 1, Fixes: without('abandoned-replay') },
+    name: 'broken-abandoned-replay',
+    bounds: { MaxHides: 1, MaxOthers: 1, Broken: 'abandoned-replay' },
     fails: 'NewerOutputStaysOnScreen'
   },
   {
-    name: 'finding-repaint-during-restore',
-    bounds: { Fixes: without('repaint-during-restore') },
+    name: 'broken-repaint-during-restore',
+    bounds: { Broken: 'repaint-during-restore' },
     fails: 'EveryGapHasARepair'
   },
   {
-    name: 'finding-deadline-after-reveal',
-    bounds: { MaxNulls: 1, Fixes: without('deadline-after-reveal') },
+    name: 'broken-deadline-after-reveal',
+    bounds: { MaxNulls: 1, Broken: 'deadline-after-reveal' },
     fails: 'WaitingOutputHasALimit'
   },
   {
-    name: 'finding-sentinel-during-restore',
-    bounds: { MaxHides: 1, MaxCapDrops: 1, Fixes: without('sentinel-during-restore') },
+    name: 'broken-sentinel-during-restore',
+    bounds: { MaxHides: 1, MaxCapDrops: 1, Broken: 'sentinel-during-restore' },
     fails: 'EveryGapHasARepair'
   },
   {
-    name: 'finding-sentinel-during-restore-by-question',
-    bounds: { KeptQueries: true, Fixes: without('sentinel-during-restore') },
+    name: 'broken-sentinel-during-restore-by-question',
+    bounds: { KeptQueries: true, Broken: 'sentinel-during-restore' },
     fails: 'EveryGapHasARepair'
   },
 
-  {
-    // With the abandoned-replay fix, the replay is cancelled and this order cannot happen.
-    name: 'broken-deadline-runs-during-image-read',
-    bounds: {
-      MaxHides: 1,
-      Broken: 'deadline-runs-during-image-read',
-      Fixes: without('abandoned-replay')
-    },
-    fails: 'OutputIsInOrder'
-  },
   {
     name: 'broken-deadline-not-rearmed-after-image-read',
     bounds: { MaxHides: 1, Broken: 'deadline-not-rearmed-after-image-read' },
@@ -350,9 +332,7 @@ async function main() {
     console.log(`${bad} UNEXPECTED. SKILL.md, "Read the result", says how to go on.`)
     return 1
   }
-  if (names.length === 0) {
-    console.log(`All as expected. Known bugs still in the code: ${FINDINGS.join(', ')}.`)
-  }
+  console.log('All as expected.')
   return 0
 }
 

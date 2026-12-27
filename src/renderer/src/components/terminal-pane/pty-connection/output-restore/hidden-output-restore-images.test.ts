@@ -167,3 +167,16 @@ it('still limits how long live output waits once the images are read', async () 
   await vi.advanceTimersByTimeAsync(750)
   expect(shown()).toEqual(['live'])
 })
+
+it('does not replay an abandoned snapshot over newer output once its turn comes', async () => {
+  const earlierReplay = Promise.withResolvers<void>()
+  const { shown } = createShownPane({
+    readImages: async (ids) => imagesFor(ids),
+    runReplay: (replay) => earlierReplay.promise.then(replay)
+  })
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(shown()).toEqual(['live'])
+  earlierReplay.resolve()
+  await vi.advanceTimersByTimeAsync(100)
+  expect(shown()).toEqual(['live'])
+})

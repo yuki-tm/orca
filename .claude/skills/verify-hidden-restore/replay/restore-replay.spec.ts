@@ -9,6 +9,7 @@ import {
   LONG_WAIT_MS,
   openFits,
   PAST_DEADLINE_MS,
+  PAST_REPAINT_MS,
   printLive,
   revealAfterHiddenOutput,
   setUpFakeTime
@@ -155,5 +156,94 @@ describe('the promise on the real code', () => {
     await finishEverything(rig)
     expect(rig.screen()).toBe('A')
     expect(rig.redraws).toEqual(['restore-inline-images'])
+  })
+
+  it('output dropped by an overflowing queue during a restore comes back after a hide', async () => {
+    const rig = createRestoreRig({ openFits, images: true })
+    rig.print()
+    rig.overflowMainQueue()
+    await rig.deliverAll()
+    rig.answerSnapshot()
+    rig.print()
+    rig.flush()
+    await rig.hide()
+    await rig.deliverAll()
+    await rig.answerImages()
+    await rig.finishReplay()
+    await finishEverything(rig)
+    expect(rig.screen()).toBe('ab')
+  })
+
+  it('output dropped behind a waiting question during a restore comes back after a hide', async () => {
+    const rig = createRestoreRig({ openFits, images: true })
+    rig.print(1, { query: true })
+    await rig.hide()
+    await rig.reveal()
+    await rig.deliver()
+    rig.answerSnapshot()
+    rig.print()
+    rig.flush()
+    await rig.deliver()
+    await rig.hide()
+    await rig.deliverAll()
+    await rig.answerImages()
+    await rig.finishReplay()
+    await finishEverything(rig)
+    expect(rig.screen()).toBe('ab')
+  })
+
+  it('a repair that comes due during a slow restore is still done', async () => {
+    const rig = createRestoreRig({ openFits })
+    rig.print()
+    await rig.hide()
+    await rig.deliverAll()
+    await rig.reveal()
+    rig.answerSnapshot()
+    await rig.deliverAll()
+    await rig.hide()
+    rig.print()
+    await rig.reveal()
+    await rig.deliverAll()
+    await rig.advance(PAST_REPAINT_MS)
+    await rig.finishReplay()
+    expect(rig.openSnapshotRequests()).toBe(1)
+    await finishEverything(rig)
+    expect(rig.screen()).toBe('ab')
+  })
+
+  it.each([true, false])(
+    'an abandoned restore does not remove newer output (images: %s)',
+    async (images) => {
+      const rig = await revealAfterHiddenOutput(images)
+      const release = rig.occupyReplayQueue()
+      rig.answerSnapshot()
+      await rig.deliverAll()
+      await rig.answerImages()
+      await printLive(rig)
+      await rig.advance(PAST_DEADLINE_MS)
+      expect(rig.screen()).toBe('abe')
+      await release()
+      expect(rig.screen()).toBe('abe')
+      await finishEverything(rig)
+      expect(rig.screen()).toBe('abcde')
+    }
+  )
+
+  it('output that still waits after a second reveal is shown in time', async () => {
+    const rig = createRestoreRig({ openFits })
+    await rig.hide()
+    rig.print()
+    await rig.reveal()
+    await printLive(rig)
+    rig.answerSnapshot('unavailable')
+    await rig.hide()
+    await rig.deliverAll()
+    await rig.advance(PAST_DEADLINE_MS)
+    await rig.reveal()
+    await rig.deliverAll()
+    await rig.advance(PAST_DEADLINE_MS)
+    expect(rig.screen()).toBe('b')
+    await finishEverything(rig)
+    expect(rig.screen()).toBe('ab')
   })
 })

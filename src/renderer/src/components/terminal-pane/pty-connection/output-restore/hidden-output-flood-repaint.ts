@@ -31,7 +31,13 @@ export function bindHiddenOutputFloodRepaint(session: HiddenOutputFloodRepaintSe
     session.restoreFlood.repaintOnceQuiet(
       session.pane.terminal,
       () => !session.disposed && session.transport.getPtyId() === ptyId,
-      () => session.markHiddenOutputRestoreNeeded()
+      () => {
+        // A restore this slow can hold a snapshot from before the gap.
+        if (session.hiddenRestore.inFlight) {
+          session.hiddenRestore.requireFreshSnapshot()
+        }
+        session.markHiddenOutputRestoreNeeded()
+      }
     )
   }
 }

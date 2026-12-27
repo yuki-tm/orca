@@ -24,8 +24,7 @@ CONSTANTS
   TailReplay,     \* main keeps a short hidden tail to replay
   InactiveSplit,  \* the pane is not the focused split, so restores are spread
   CanDispose,
-  Broken,         \* one broken variant of the code, or "none"
-  Fixes           \* findings treated as fixed; the code today is {}
+  Broken          \* one broken variant of the code, or "none"
 
 VARIABLES main, wire, pane, tasks, replays
 vars == <<main, wire, pane, tasks, replays>>
@@ -185,7 +184,7 @@ Abandon(x, quiet, snapshotPending, preserve) ==
                 THEN GapReset(NoteFlood([x EXCEPT !.p.abandonCycles = @ + 1]))
                 ELSE [x EXCEPT !.p.abandonCycles = 0]
       kept(t) == /\ t = p.scrollRestore /\ x.t[t].valid
-                 /\ ("abandoned-replay" \in Fixes => x.t[t].started)
+                 /\ (x.t[t].started \/ Broken = "abandoned-replay")
       b == [Outdate(a) EXCEPT
              !.t = [t \in TaskIds |-> IF t \in TaskIds /\ @[t].phase # "none" /\ kept(t)
                                       THEN [@[t] EXCEPT !.replayCurrent = TRUE] ELSE @[t]],
@@ -228,8 +227,8 @@ AskSnapshot(x, t, iterations) ==
 Request(x, bypassScheduler) ==
   IF ~x.p.needed /\ x.p.pending = <<>> THEN x ELSE
   LET z == [x EXCEPT !.p.restorePty = TRUE]
-      y == IF "deadline-after-reveal" \in Fixes THEN ArmDeadline(z) ELSE z IN
-  IF y.p.inFlight # 0 THEN ArmDeadline(y)
+      y == IF Broken = "deadline-after-reveal" /\ z.p.inFlight = 0 THEN z ELSE ArmDeadline(z) IN
+  IF y.p.inFlight # 0 THEN y
   ELSE IF InactiveSplit /\ ~bypassScheduler THEN [y EXCEPT !.p.scheduled = TRUE]
   ELSE LET free == {t \in TaskIds : y.t[t].phase = "none"} IN
        IF free = {} THEN [y EXCEPT !.p.outOfTasks = TRUE]
@@ -314,8 +313,7 @@ Apply(x, t, seq, start) ==
                      !.t[t] = [@ EXCEPT !.seq = seq, !.start = start, !.iterations = @ + 1,
                                         !.valid = TRUE, !.started = FALSE, !.replayCurrent = TRUE]]
   IN IF Images
-     THEN LET c == [b EXCEPT !.t[t].phase = "read"] IN
-          IF Broken = "deadline-runs-during-image-read" THEN c ELSE ClearDeadline(c)
+     THEN ClearDeadline([b EXCEPT !.t[t].phase = "read"])
      ELSE RunReplays([b EXCEPT !.t[t].phase = "queued", !.r = Append(@, t)])
 
 (* ---------------- pane: messages from main ---------------- *)
@@ -368,7 +366,7 @@ OnData(x, c) ==
 \* The drop sentinel main sends after its queue overflowed
 OnSentinel(x) ==
   IF Backpressure(x) THEN NoteFlood(x)
-  ELSE IF "sentinel-during-restore" \in Fixes THEN MarkGap(x) ELSE MarkNeeded(x)
+  ELSE IF Broken = "sentinel-during-restore" THEN MarkNeeded(x) ELSE MarkGap(x)
 
 \* canContinueFromHiddenTail
 TailContinues(x, start) ==
@@ -526,9 +524,9 @@ DeadlinePasses ==
 
 FloodRepaintIsDue ==
   /\ Alive /\ pane.floodTimer # "off"
-  /\ LET x == [World EXCEPT !.p.floodTimer = "off",
-                              !.p.fresh = @ \/ ("repaint-during-restore" \in Fixes /\ pane.inFlight # 0)] IN
-     Become(IF pane.floodTimer = "on" THEN MarkNeeded(x) ELSE x)
+  /\ LET x == [World EXCEPT !.p.floodTimer = "off"] IN
+     Become(IF pane.floodTimer # "on" THEN x
+            ELSE IF Broken = "repaint-during-restore" THEN MarkNeeded(x) ELSE MarkGap(x))
 
 \* The repaint timer starts together with the suppression, so it never outlasts it.
 FloodSuppressionEnds ==

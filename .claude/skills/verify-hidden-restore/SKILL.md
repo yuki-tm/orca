@@ -24,15 +24,15 @@ node .claude/skills/verify-hidden-restore/scripts/check.mjs
 - To repeat single runs, add their names. `--wide` adds five larger scopes, about two more minutes.
 - It exits with 0 when every run ends as expected, 1 when one does not, and 2 when it could not run.
 
-There are two halves, and you need both. The **model** (`model/HiddenRestore.tla`) tries every order of steps within the bounds, but it cannot see an edit to the code. The **replays** (`replay/*.spec.ts`) run the real restore code and main's real gate with fake timers, in chosen orders (`restore-replay.spec.ts`), in 1,200 seeded random ones (`random-orders.spec.ts`) and in the orders of the known bugs (`known-findings.spec.ts`), but they do not try every order. So when you change the logic, run the check and also compare the model with your change.
+There are two halves, and you need both. The **model** (`model/HiddenRestore.tla`) tries every order of steps within the bounds, but it cannot see an edit to the code. The **replays** (`replay/*.spec.ts`) run the real restore code and main's real gate with fake timers, in chosen orders (`restore-replay.spec.ts`) and in 2,400 seeded random ones (`random-orders.spec.ts`), but they do not try every order. So when you change the logic, run the check and also compare the model with your change.
 
 ## Does your change touch it?
 
-Sync commit: `2c3bdb8e220`. The model was last confirmed to describe the code at this commit.
+Sync commit: `b57f6241961`. The model was last confirmed to describe the code at this commit.
 
 ```bash
 P=src/renderer/src/components/terminal-pane
-git diff --stat 2c3bdb8e220 -- $P/pty-connection/output-restore $P/pty-connection/output \
+git diff --stat b57f6241961 -- $P/pty-connection/output-restore $P/pty-connection/output \
   $P/pty-transport/delivery/terminal-stream-position.ts \
   src/renderer/src/lib/pane-manager/terminal-replay/terminal-structural-replay-coordinator.ts \
   src/main/ipc/pty/delivery src/main/ipc/pty/ipc/snapshot.ts ':!*.test.ts'
@@ -74,7 +74,7 @@ One step in the model is the code between two waits: until the next `await`, tim
 
 Read every model result with the pstack `/statechart` skill. Each run leaves its model, settings and output in `out/verify-hidden-restore/runs/<run name>`. The replays leave `vitest.out` there.
 
-Runs called `finding-…` and `broken-…` must break the promise. They show that each part of the promise can fail:
+Runs called `broken-…` must break the promise. They show that each part of the promise can fail:
 
 | Part                              | Meaning                                                                                                                                     |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -92,20 +92,12 @@ When a run is `UNEXPECTED`:
 1. **A model run breaks the promise.** Write its steps down in the code's words and script them in a replay with the rig in `replay/restore-rig.ts`, which joins the real pane code (`restore-pane.ts`) to a stand-in for main (`main-stand-in.ts`). Letters stand for output: the n-th character printed is the n-th letter, so the screen shows what is missing.
    - The real code shows the same wrong screen: a real bug. Report the steps and the harm. Do not weaken the promise.
    - The real code behaves: the model is wrong. Find the first step where the two differ, correct the model there, and run everything again.
-2. **A `broken-…` or `finding-…` run stops breaking.** The check has lost its ability to see that bug. Find out why before you trust any pass.
+2. **A `broken-…` run stops breaking.** The check has lost its ability to see that bug. Find out why before you trust any pass.
 3. **A replay of the promise fails.** The real code broke it. A random order prints its seed and steps. Undo your change to confirm that it is the cause.
-4. **A replay in `known-findings.spec.ts` fails.** If you fixed that bug, see "Take a fixed bug off the list". Otherwise your change altered the bug: read the new screen.
 
 ## Known findings
 
-The code breaks the promise in four ways. All four were replayed on the real code. The passing runs treat them as fixed (the constant `Fixes`), so that they do not hide a new bug. The replays pass while the bugs are there.
-
-- **`abandoned-replay`: newer output disappears.** The pane is revealed, but another rebuild of the terminal holds the replay queue. Live output waits 750 ms, then the restore is abandoned and that output is shown. When the queue is free, the abandoned snapshot is replayed anyway and removes it. New output then follows a gap until the repaint, up to 2 s after the abandon or later if you are scrolled up. Cause: `hidden-output-restore-abandon.ts` gives the replay the new generation even if it has not started.
-- **`repaint-during-restore`: a gap stays.** The pane is hidden and shown again while a restore runs, so the repair is left to the 2 s repaint. If the restore is still running then, the repaint only sets `hiddenRestore.needed`, and the end of that restore clears it. The gap stays until something else causes a restore. This needs a restore of more than 2 s.
-- **`deadline-after-reveal`: output waits without a limit.** Live output waits, the pane is hidden, main has no snapshot, and the pane is shown again. The new restore starts without the 750 ms deadline, so the waiting output stays invisible until main answers or more output arrives.
-- **`sentinel-during-restore`: a gap stays.** More output is dropped after a restore's snapshot, and the pane is hidden before main's drop notice arrives. The notice sets `hiddenRestore.needed` but does not call `requireFreshSnapshot()`, and the end of the restore clears `needed`. Two things make main send such a notice, and each has its own model run and replay:
-  - Main's queue overflows.
-  - A program's question to the terminal still waits in main's queue when the pane is hidden. Main keeps the question as a drop notice and drops the output behind it until the notice is sent. No flood is needed.
+None at the sync commit. If you find a bug and do not fix it, record it here: its name, the steps and the harm. "Record a bug, or its fix" says how to keep the check useful meanwhile.
 
 ## What it covers
 
@@ -119,13 +111,19 @@ The code breaks the promise in four ways. All four were replayed on the real cod
 - **You changed covered logic on purpose:** change the matching operator, keep one step per wait, and run the check. If you removed or added a guard, add a `Broken` variant without it, and a run in `scripts/check.mjs` that names the part it must break. Then break the real code the same way for a moment: a replay must fail.
 - **The sync commit:** move it forward, in both places above, only after you have compared the diff with the model and the check ends as expected. A green run alone is not enough, because the model does not read the code.
 
-## Take a fixed bug off the list
+## Record a bug, or its fix
 
-Do this in the same change as the fix. `<name>` is the bug's name, for example `deadline-after-reveal`.
+`<name>` is the bug's name, for example `deadline-after-reveal`.
 
-1. **The replays.** Run the check with your fix. The replays called `<name>: …` in `replay/known-findings.spec.ts` must now fail. If one still passes, the fix does not reach that order. Move them to `replay/restore-replay.spec.ts`, name them after the promise, and make them expect the complete screen (for `deadline-after-reveal`: the waiting output on the screen after 750 ms). They must fail without your fix.
-2. **The model.** Search `model/HiddenRestore.tla` for `"<name>" \in Fixes`. Write there what your code does now. If you fixed it in another way than the model assumed, change the model to match your code. Keep the old logic behind `Broken = "<name>"`.
-3. **The runs.** In `scripts/check.mjs`, remove the name from `FINDINGS`. Rename each run `finding-<name>…` to `broken-<name>…` and replace its `Fixes: without('<name>')` with `Broken: '<name>'`. It must still break the same part.
-4. **Other runs that use the bug.** Search `scripts/check.mjs` for more uses of `without('<name>')`. Today there is one: `broken-deadline-runs-during-image-read` needs `abandoned-replay` unfixed. When that bug is fixed, the order cannot happen in the model any more. Remove that run and its `Broken` variant, and keep the replay "live output from before the image read still waits for the snapshot", which guards the same code.
-5. **This file.** Remove the bug from "Known findings" and correct the number there. When the last one is gone, also remove the constant `Fixes`, `FINDINGS`, `without` and the message that prints them.
-6. Run the check with `--wide`. A fix can open a new order. Then move the sync commit.
+**You found a bug and leave it in the code:**
+
+1. Script it in `replay/known-findings.spec.ts`, as `<name>: …`, and expect the wrong screen. The replay then fails when somebody fixes the bug.
+2. Let the model do what the code should do, so that the passing runs do not hide a new bug. Put what the code does now behind `Broken = "<name>"`, and add a run `finding-<name>` that must break the promise.
+3. List it under "Known findings".
+
+**You fixed it,** in the same change as the fix:
+
+1. Its replays in `known-findings.spec.ts` must now fail. If one still passes, the fix does not reach that order. Move them to `restore-replay.spec.ts`, name them after the promise, and expect the complete screen. They must fail without your fix.
+2. If you fixed it in another way than the model assumed, change the model to match your code. The old logic stays behind `Broken`.
+3. Rename the run to `broken-<name>`. It must still break the same part.
+4. Take it off "Known findings", and run the check with `--wide`: a fix can open a new order. Then move the sync commit.

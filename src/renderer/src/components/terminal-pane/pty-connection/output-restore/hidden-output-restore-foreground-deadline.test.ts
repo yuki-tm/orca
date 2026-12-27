@@ -3,11 +3,15 @@ import { restorePtyModelsAfterPortReplacement } from '../../pty-transport/delive
 import { TerminalStreamPosition } from '../../pty-transport/delivery/terminal-stream-position'
 import { bindModelRestoreNeededSubscription } from '../output/model-restore-needed-subscription'
 import { bindForegroundOutputRefresh } from '../output/foreground-output-refresh'
+import { bindLiveDataCallback } from '../output/live-data-callback'
 import { bindHiddenOutputFloodRepaint } from './hidden-output-flood-repaint'
 import { bindAbandonHiddenOutputRestore } from './hidden-output-restore-abandon'
 import { bindHiddenOutputRestoreChunk } from './hidden-output-restore-chunk'
 import { bindHiddenOutputRestoreDrain } from './hidden-output-restore-drain'
-import { HIDDEN_OUTPUT_RESTORE_FLOOD_SUPPRESS_MS } from './hidden-output-restore-limits'
+import {
+  HIDDEN_OUTPUT_RESTORE_FLOOD_SUPPRESS_MS,
+  HIDDEN_OUTPUT_RESTORE_FOREGROUND_TIMEOUT_MS
+} from './hidden-output-restore-limits'
 import { bindHiddenOutputRestoreRequest } from './hidden-output-restore-request'
 import {
   bindHiddenOutputRestoreDemand,
@@ -43,6 +47,10 @@ function createRevealedPane(getMainBufferSnapshot: () => Promise<unknown>, ptyId
     streamPosition: new TerminalStreamPosition(),
     transportStreamGeneration: 1,
     pendingHiddenSnapshotFit: null,
+    reattachDeferral: { active: false },
+    agentCompletionCoordinator: { observeOutputActivity: vi.fn() },
+    observeStartupDraftPasteReadiness: vi.fn(),
+    observeLiveMode2031Chunk: vi.fn(),
     hiddenStartupRendererQueryPending: '',
     hiddenRendererStateDirty: false,
     canUseMainBufferSnapshot: (id: string | null) => id === ptyId,
@@ -70,6 +78,7 @@ function createRevealedPane(getMainBufferSnapshot: () => Promise<unknown>, ptyId
   bindSerializeHiddenOutputSnapshot(session)
   bindHiddenOutputRestoreRequest(session)
   bindHiddenOutputRestoreReset(session)
+  bindLiveDataCallback(session)
   return { session, writes }
 }
 
@@ -82,8 +91,11 @@ function createSnapshotRequests() {
         answers.push(resolve)
       })
   )
-  const answer = (request: number): void => {
-    answers[request]?.({ data: 'frame', cols: 80, rows: 24, seq: 100 })
+  const answer = (
+    request: number,
+    snapshot: unknown = { data: 'frame', cols: 80, rows: 24, seq: 100 }
+  ): void => {
+    answers[request]?.(snapshot)
   }
   return { getMainBufferSnapshot, answer }
 }
@@ -144,4 +156,59 @@ it('asks the program for lost inline images once, after the last snapshot', asyn
   answer(2)
   await vi.advanceTimersByTimeAsync(10_000)
   expect(writes).toEqual(['snapshot:frame', 'snapshot:frame', 'snapshot:frame', 'ask-redraw'])
+})
+
+it('restores again on reveal when main dropped output during a restore that ends hidden', async () => {
+  const { getMainBufferSnapshot, answer } = createSnapshotRequests()
+  const { session, writes } = createRevealedPane(getMainBufferSnapshot)
+  session.markHiddenOutputRestoreNeeded()
+  session.deps.isVisibleRef.current = false
+  session.dataCallback('', { droppedOutput: true })
+  answer(0)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(getMainBufferSnapshot).toHaveBeenCalledTimes(1)
+
+  session.deps.isVisibleRef.current = true
+  session.requestHiddenOutputRestoreIfNeeded()
+  answer(1)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(writes).toEqual(['snapshot:frame', 'snapshot:frame'])
+  expect(getMainBufferSnapshot).toHaveBeenCalledTimes(2)
+})
+
+it('restores once more when the flood repaint comes due during a slow restore', async () => {
+  const { getMainBufferSnapshot, answer } = createSnapshotRequests()
+  const { session, writes } = createRevealedPane(getMainBufferSnapshot)
+  session.markHiddenOutputRestoreNeeded()
+  session.noteHiddenOutputRestoreFloodBackpressure()
+  await vi.advanceTimersByTimeAsync(HIDDEN_OUTPUT_RESTORE_FLOOD_SUPPRESS_MS)
+  expect(getMainBufferSnapshot).toHaveBeenCalledTimes(1)
+
+  answer(0)
+  await vi.advanceTimersByTimeAsync(0)
+  answer(1)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(writes).toEqual(['snapshot:frame', 'snapshot:frame'])
+  expect(getMainBufferSnapshot).toHaveBeenCalledTimes(2)
+})
+
+it('limits how long output that already waited is held after the pane is shown again', async () => {
+  const { getMainBufferSnapshot, answer } = createSnapshotRequests()
+  const { session, writes } = createRevealedPane(getMainBufferSnapshot)
+  session.queueLiveChunkDuringRestore('live')
+  session.requestHiddenOutputRestoreIfNeeded()
+  session.deps.isVisibleRef.current = false
+  answer(0, null)
+  await vi.advanceTimersByTimeAsync(10_000)
+
+  session.deps.isVisibleRef.current = true
+  session.requestHiddenOutputRestoreIfNeeded()
+  await vi.advanceTimersByTimeAsync(HIDDEN_OUTPUT_RESTORE_FOREGROUND_TIMEOUT_MS)
+  expect(writes).toEqual(['gap-reset', 'live'])
+
+  await vi.advanceTimersByTimeAsync(HIDDEN_OUTPUT_RESTORE_FLOOD_SUPPRESS_MS)
+  answer(2)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(writes).toEqual(['gap-reset', 'live', 'snapshot:frame'])
+  expect(getMainBufferSnapshot).toHaveBeenCalledTimes(3)
 })
