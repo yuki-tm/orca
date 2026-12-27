@@ -28,11 +28,11 @@ There are two halves, and you need both. The **model** (`model/HiddenRestore.tla
 
 ## Does your change touch it?
 
-Sync commit: `2c3bdb8e220`. The model was last confirmed to describe the code at this commit.
+Sync commit: `b57f6241961`. The model was last confirmed to describe the code at this commit.
 
 ```bash
 P=src/renderer/src/components/terminal-pane
-git diff --stat 2c3bdb8e220 -- $P/pty-connection/output-restore $P/pty-connection/output \
+git diff --stat b57f6241961 -- $P/pty-connection/output-restore $P/pty-connection/output \
   $P/pty-transport/delivery/terminal-stream-position.ts \
   src/renderer/src/lib/pane-manager/terminal-replay/terminal-structural-replay-coordinator.ts \
   src/main/ipc/pty/delivery src/main/ipc/pty/ipc/snapshot.ts ':!*.test.ts'
