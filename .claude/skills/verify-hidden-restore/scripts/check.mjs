@@ -25,12 +25,7 @@ const INVARIANTS = [
   'WaitingOutputHasALimit',
   'LostPicturesAreAskedFor'
 ]
-const FINDINGS = [
-  'abandoned-replay',
-  'repaint-during-restore',
-  'deadline-after-reveal',
-  'sentinel-during-restore'
-]
+const FINDINGS = ['abandoned-replay', 'repaint-during-restore', 'deadline-after-reveal']
 const without = (finding) => FINDINGS.filter((name) => name !== finding)
 const SMALLEST = {
   MaxOut: 3,
@@ -82,13 +77,13 @@ const RUNS = [
     fails: 'WaitingOutputHasALimit'
   },
   {
-    name: 'finding-sentinel-during-restore',
-    bounds: { MaxHides: 1, MaxCapDrops: 1, Fixes: without('sentinel-during-restore') },
+    name: 'broken-sentinel-during-restore',
+    bounds: { MaxHides: 1, MaxCapDrops: 1, Broken: 'sentinel-during-restore' },
     fails: 'EveryGapHasARepair'
   },
   {
-    name: 'finding-sentinel-during-restore-by-question',
-    bounds: { KeptQueries: true, Fixes: without('sentinel-during-restore') },
+    name: 'broken-sentinel-during-restore-by-question',
+    bounds: { KeptQueries: true, Broken: 'sentinel-during-restore' },
     fails: 'EveryGapHasARepair'
   },
 

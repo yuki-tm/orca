@@ -3,6 +3,7 @@ import { restorePtyModelsAfterPortReplacement } from '../../pty-transport/delive
 import { TerminalStreamPosition } from '../../pty-transport/delivery/terminal-stream-position'
 import { bindModelRestoreNeededSubscription } from '../output/model-restore-needed-subscription'
 import { bindForegroundOutputRefresh } from '../output/foreground-output-refresh'
+import { bindLiveDataCallback } from '../output/live-data-callback'
 import { bindHiddenOutputFloodRepaint } from './hidden-output-flood-repaint'
 import { bindAbandonHiddenOutputRestore } from './hidden-output-restore-abandon'
 import { bindHiddenOutputRestoreChunk } from './hidden-output-restore-chunk'
@@ -43,6 +44,10 @@ function createRevealedPane(getMainBufferSnapshot: () => Promise<unknown>, ptyId
     streamPosition: new TerminalStreamPosition(),
     transportStreamGeneration: 1,
     pendingHiddenSnapshotFit: null,
+    reattachDeferral: { active: false },
+    agentCompletionCoordinator: { observeOutputActivity: vi.fn() },
+    observeStartupDraftPasteReadiness: vi.fn(),
+    observeLiveMode2031Chunk: vi.fn(),
     hiddenStartupRendererQueryPending: '',
     hiddenRendererStateDirty: false,
     canUseMainBufferSnapshot: (id: string | null) => id === ptyId,
@@ -70,6 +75,7 @@ function createRevealedPane(getMainBufferSnapshot: () => Promise<unknown>, ptyId
   bindSerializeHiddenOutputSnapshot(session)
   bindHiddenOutputRestoreRequest(session)
   bindHiddenOutputRestoreReset(session)
+  bindLiveDataCallback(session)
   return { session, writes }
 }
 
@@ -144,4 +150,22 @@ it('asks the program for lost inline images once, after the last snapshot', asyn
   answer(2)
   await vi.advanceTimersByTimeAsync(10_000)
   expect(writes).toEqual(['snapshot:frame', 'snapshot:frame', 'snapshot:frame', 'ask-redraw'])
+})
+
+it('restores again on reveal when main dropped output during a restore that ends hidden', async () => {
+  const { getMainBufferSnapshot, answer } = createSnapshotRequests()
+  const { session, writes } = createRevealedPane(getMainBufferSnapshot)
+  session.markHiddenOutputRestoreNeeded()
+  session.deps.isVisibleRef.current = false
+  session.dataCallback('', { droppedOutput: true })
+  answer(0)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(getMainBufferSnapshot).toHaveBeenCalledTimes(1)
+
+  session.deps.isVisibleRef.current = true
+  session.requestHiddenOutputRestoreIfNeeded()
+  answer(1)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(writes).toEqual(['snapshot:frame', 'snapshot:frame'])
+  expect(getMainBufferSnapshot).toHaveBeenCalledTimes(2)
 })

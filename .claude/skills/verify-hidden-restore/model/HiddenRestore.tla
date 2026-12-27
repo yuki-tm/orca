@@ -368,7 +368,7 @@ OnData(x, c) ==
 \* The drop sentinel main sends after its queue overflowed
 OnSentinel(x) ==
   IF Backpressure(x) THEN NoteFlood(x)
-  ELSE IF "sentinel-during-restore" \in Fixes THEN MarkGap(x) ELSE MarkNeeded(x)
+  ELSE IF Broken = "sentinel-during-restore" THEN MarkNeeded(x) ELSE MarkGap(x)
 
 \* canContinueFromHiddenTail
 TailContinues(x, start) ==

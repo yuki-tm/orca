@@ -98,14 +98,11 @@ When a run is `UNEXPECTED`:
 
 ## Known findings
 
-The code breaks the promise in four ways. All four were replayed on the real code. The passing runs treat them as fixed (the constant `Fixes`), so that they do not hide a new bug. The replays pass while the bugs are there.
+The code breaks the promise in three ways. All three were replayed on the real code. The passing runs treat them as fixed (the constant `Fixes`), so that they do not hide a new bug. The replays pass while the bugs are there.
 
 - **`abandoned-replay`: newer output disappears.** The pane is revealed, but another rebuild of the terminal holds the replay queue. Live output waits 750 ms, then the restore is abandoned and that output is shown. When the queue is free, the abandoned snapshot is replayed anyway and removes it. New output then follows a gap until the repaint, up to 2 s after the abandon or later if you are scrolled up. Cause: `hidden-output-restore-abandon.ts` gives the replay the new generation even if it has not started.
 - **`repaint-during-restore`: a gap stays.** The pane is hidden and shown again while a restore runs, so the repair is left to the 2 s repaint. If the restore is still running then, the repaint only sets `hiddenRestore.needed`, and the end of that restore clears it. The gap stays until something else causes a restore. This needs a restore of more than 2 s.
 - **`deadline-after-reveal`: output waits without a limit.** Live output waits, the pane is hidden, main has no snapshot, and the pane is shown again. The new restore starts without the 750 ms deadline, so the waiting output stays invisible until main answers or more output arrives.
-- **`sentinel-during-restore`: a gap stays.** More output is dropped after a restore's snapshot, and the pane is hidden before main's drop notice arrives. The notice sets `hiddenRestore.needed` but does not call `requireFreshSnapshot()`, and the end of the restore clears `needed`. Two things make main send such a notice, and each has its own model run and replay:
-  - Main's queue overflows.
-  - A program's question to the terminal still waits in main's queue when the pane is hidden. Main keeps the question as a drop notice and drops the output behind it until the notice is sent. No flood is needed.
 
 ## What it covers
 

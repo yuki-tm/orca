@@ -123,6 +123,10 @@ export function bindLiveDataCallback(session: LiveDataCallbackSession): void {
       if (meta?.background !== true && session.isForegroundRestoreBackpressureContext()) {
         session.noteHiddenOutputRestoreFloodBackpressure()
       } else {
+        // A running restore's snapshot can predate this drop; checked before the mark, which can start one.
+        if (session.hiddenRestore.inFlight) {
+          session.hiddenRestore.requireFreshSnapshot()
+        }
         // Why: main dropped buffered output at the pending cap, so the stream has a gap; repaint from the main-owned snapshot instead of writing on.
         session.markHiddenOutputRestoreAfterGap(ptyId, streamGeneration)
         // Discarded sentinel bytes must not enter the PTY writer and consume pending restore; snapshot reset releases DEC 2026 when recovery arrives.
