@@ -185,7 +185,7 @@ Abandon(x, quiet, snapshotPending, preserve) ==
                 THEN GapReset(NoteFlood([x EXCEPT !.p.abandonCycles = @ + 1]))
                 ELSE [x EXCEPT !.p.abandonCycles = 0]
       kept(t) == /\ t = p.scrollRestore /\ x.t[t].valid
-                 /\ ("abandoned-replay" \in Fixes => x.t[t].started)
+                 /\ (x.t[t].started \/ Broken = "abandoned-replay")
       b == [Outdate(a) EXCEPT
              !.t = [t \in TaskIds |-> IF t \in TaskIds /\ @[t].phase # "none" /\ kept(t)
                                       THEN [@[t] EXCEPT !.replayCurrent = TRUE] ELSE @[t]],
@@ -314,8 +314,7 @@ Apply(x, t, seq, start) ==
                      !.t[t] = [@ EXCEPT !.seq = seq, !.start = start, !.iterations = @ + 1,
                                         !.valid = TRUE, !.started = FALSE, !.replayCurrent = TRUE]]
   IN IF Images
-     THEN LET c == [b EXCEPT !.t[t].phase = "read"] IN
-          IF Broken = "deadline-runs-during-image-read" THEN c ELSE ClearDeadline(c)
+     THEN ClearDeadline([b EXCEPT !.t[t].phase = "read"])
      ELSE RunReplays([b EXCEPT !.t[t].phase = "queued", !.r = Append(@, t)])
 
 (* ---------------- pane: messages from main ---------------- *)

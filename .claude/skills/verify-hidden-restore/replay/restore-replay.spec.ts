@@ -210,4 +210,22 @@ describe('the promise on the real code', () => {
     await finishEverything(rig)
     expect(rig.screen()).toBe('ab')
   })
+
+  it.each([true, false])(
+    'an abandoned restore does not remove newer output (images: %s)',
+    async (images) => {
+      const rig = await revealAfterHiddenOutput(images)
+      const release = rig.occupyReplayQueue()
+      rig.answerSnapshot()
+      await rig.deliverAll()
+      await rig.answerImages()
+      await printLive(rig)
+      await rig.advance(PAST_DEADLINE_MS)
+      expect(rig.screen()).toBe('abe')
+      await release()
+      expect(rig.screen()).toBe('abe')
+      await finishEverything(rig)
+      expect(rig.screen()).toBe('abcde')
+    }
+  )
 })

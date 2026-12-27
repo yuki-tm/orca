@@ -98,9 +98,8 @@ When a run is `UNEXPECTED`:
 
 ## Known findings
 
-The code breaks the promise in two ways. Both were replayed on the real code. The passing runs treat them as fixed (the constant `Fixes`), so that they do not hide a new bug. The replays pass while the bugs are there.
+The code breaks the promise in one way. It was replayed on the real code. The passing runs treat it as fixed (the constant `Fixes`), so that it does not hide a new bug. The replay passes while the bug is there.
 
-- **`abandoned-replay`: newer output disappears.** The pane is revealed, but another rebuild of the terminal holds the replay queue. Live output waits 750 ms, then the restore is abandoned and that output is shown. When the queue is free, the abandoned snapshot is replayed anyway and removes it. New output then follows a gap until the repaint, up to 2 s after the abandon or later if you are scrolled up. Cause: `hidden-output-restore-abandon.ts` gives the replay the new generation even if it has not started.
 - **`deadline-after-reveal`: output waits without a limit.** Live output waits, the pane is hidden, main has no snapshot, and the pane is shown again. The new restore starts without the 750 ms deadline, so the waiting output stays invisible until main answers or more output arrives.
 
 ## What it covers
@@ -122,6 +121,6 @@ Do this in the same change as the fix. `<name>` is the bug's name, for example `
 1. **The replays.** Run the check with your fix. The replays called `<name>: …` in `replay/known-findings.spec.ts` must now fail. If one still passes, the fix does not reach that order. Move them to `replay/restore-replay.spec.ts`, name them after the promise, and make them expect the complete screen (for `deadline-after-reveal`: the waiting output on the screen after 750 ms). They must fail without your fix.
 2. **The model.** Search `model/HiddenRestore.tla` for `"<name>" \in Fixes`. Write there what your code does now. If you fixed it in another way than the model assumed, change the model to match your code. Keep the old logic behind `Broken = "<name>"`.
 3. **The runs.** In `scripts/check.mjs`, remove the name from `FINDINGS`. Rename each run `finding-<name>…` to `broken-<name>…` and replace its `Fixes: without('<name>')` with `Broken: '<name>'`. It must still break the same part.
-4. **Other runs that use the bug.** Search `scripts/check.mjs` for more uses of `without('<name>')`. Today there is one: `broken-deadline-runs-during-image-read` needs `abandoned-replay` unfixed. When that bug is fixed, the order cannot happen in the model any more. Remove that run and its `Broken` variant, and keep the replay "live output from before the image read still waits for the snapshot", which guards the same code.
+4. **Other runs that use the bug.** Search `scripts/check.mjs` for more uses of `without('<name>')`. Such a run needs the bug, so its order may not happen any more. If so, remove the run and its `Broken` variant, and keep a replay that guards the same code. Today there is none.
 5. **This file.** Remove the bug from "Known findings" and correct the number there. When the last one is gone, also remove the constant `Fixes`, `FINDINGS`, `without` and the message that prints them.
 6. Run the check with `--wide`. A fix can open a new order. Then move the sync commit.

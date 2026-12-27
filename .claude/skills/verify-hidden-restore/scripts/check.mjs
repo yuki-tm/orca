@@ -25,7 +25,7 @@ const INVARIANTS = [
   'WaitingOutputHasALimit',
   'LostPicturesAreAskedFor'
 ]
-const FINDINGS = ['abandoned-replay', 'deadline-after-reveal']
+const FINDINGS = ['deadline-after-reveal']
 const without = (finding) => FINDINGS.filter((name) => name !== finding)
 const SMALLEST = {
   MaxOut: 3,
@@ -62,8 +62,8 @@ const RUNS = [
   { name: 'waiting-questions', bounds: { KeptQueries: true } },
 
   {
-    name: 'finding-abandoned-replay',
-    bounds: { MaxHides: 1, MaxOthers: 1, Fixes: without('abandoned-replay') },
+    name: 'broken-abandoned-replay',
+    bounds: { MaxHides: 1, MaxOthers: 1, Broken: 'abandoned-replay' },
     fails: 'NewerOutputStaysOnScreen'
   },
   {
@@ -87,16 +87,6 @@ const RUNS = [
     fails: 'EveryGapHasARepair'
   },
 
-  {
-    // With the abandoned-replay fix, the replay is cancelled and this order cannot happen.
-    name: 'broken-deadline-runs-during-image-read',
-    bounds: {
-      MaxHides: 1,
-      Broken: 'deadline-runs-during-image-read',
-      Fixes: without('abandoned-replay')
-    },
-    fails: 'OutputIsInOrder'
-  },
   {
     name: 'broken-deadline-not-rearmed-after-image-read',
     bounds: { MaxHides: 1, Broken: 'deadline-not-rearmed-after-image-read' },

@@ -70,9 +70,10 @@ export function bindAbandonHiddenOutputRestore(session: HiddenOutputRestoreAband
     session.hiddenRestoreBudget.resetDeferredRetries()
     if (
       session.hiddenOutputSnapshotScrollRestore?.valid &&
+      session.hiddenOutputSnapshotScrollRestore.started &&
       session.hiddenOutputSnapshotScrollRestore.ptyId === expectedPtyId
     ) {
-      // Why: flood abandonment stops recovery bookkeeping, but its already-queued replay must keep the rebuild bracket and final pin.
+      // Why: a started replay must keep the rebuild bracket and final pin; one still queued would overwrite the output drained below.
       session.hiddenOutputSnapshotScrollRestore.generation = session.hiddenRestore.generation
     }
     session.hiddenStartupRendererQueryPending = ''

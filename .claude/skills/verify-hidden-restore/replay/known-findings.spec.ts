@@ -1,13 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createRestoreRig } from './restore-rig'
-import {
-  LONG_WAIT_MS,
-  openFits,
-  PAST_DEADLINE_MS,
-  printLive,
-  revealAfterHiddenOutput,
-  setUpFakeTime
-} from './restore-steps'
+import { LONG_WAIT_MS, openFits, PAST_DEADLINE_MS, printLive, setUpFakeTime } from './restore-steps'
 
 vi.mock('../../../../src/renderer/src/lib/pane-manager/terminal-fit/pane-fit', async (original) =>
   (await import('./restore-steps')).heldPaneFit(original)
@@ -16,25 +9,6 @@ setUpFakeTime()
 
 // These pass while the bug is there. When one fails, SKILL.md says what to do.
 describe('known findings on the real code', () => {
-  it.each([true, false])(
-    'abandoned-replay: an abandoned restore removes newer output (images: %s)',
-    async (images) => {
-      const rig = await revealAfterHiddenOutput(images)
-      const release = rig.occupyReplayQueue()
-      rig.answerSnapshot()
-      await rig.deliverAll()
-      await rig.answerImages()
-      await printLive(rig)
-      await rig.advance(PAST_DEADLINE_MS)
-      expect(rig.screen()).toBe('abe')
-      await release()
-      expect(rig.screen()).toBe('abcd')
-      await rig.finishReplay()
-      await printLive(rig)
-      expect(rig.screen()).toBe('abcdf')
-    }
-  )
-
   it('deadline-after-reveal: waiting output has no time limit after a second reveal', async () => {
     const rig = createRestoreRig({ openFits })
     await rig.hide()
