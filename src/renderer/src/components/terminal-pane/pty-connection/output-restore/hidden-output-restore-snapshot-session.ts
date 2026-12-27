@@ -1,0 +1,28 @@
+import type {
+  PaneSnapshotReplay,
+  PaneSessionBase,
+  HiddenRestoreProgress
+} from '../pane-session-field-groups'
+import type { HiddenOutputRestoreSnapshot } from './hidden-output-restore-snapshot'
+import type { ConnectPanePtySession } from '../connect-pane-pty-session'
+
+export type HiddenOutputRestoreSnapshotSession = PaneSessionBase &
+  PaneSnapshotReplay &
+  HiddenOutputRestoreSnapshot &
+  HiddenRestoreProgress &
+  Pick<
+    ConnectPanePtySession,
+    | 'armHiddenOutputRestoreForegroundDeadline'
+    | 'writePtyOutputToXterm'
+    | 'beforeTerminalOutputWrite'
+    | 'hiddenDropEpisodes'
+    | 'requestRemoteProgramRedraw'
+    | 'canUseMainBufferSnapshot'
+    | 'hiddenOutputSnapshotScrollRestore'
+    | 'cancelSnapshotScrollRestore'
+    | 'respondToDiscardedPixelSizeQueries'
+    | 'hasLiveAgentReattachStatusOrTitleSignal'
+    | 'hiddenRendererStateDirty'
+    | 'isRendererPtyResizeAuthoritative'
+    | 'scheduleReattachIdleAgentCursorReset'
+  >
