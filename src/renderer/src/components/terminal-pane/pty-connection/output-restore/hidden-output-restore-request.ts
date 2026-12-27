@@ -50,8 +50,9 @@ export function bindHiddenOutputRestoreRequest(session: HiddenOutputRestoreReque
       return false
     }
     session.hiddenRestore.claim(ptyId)
+    // Before a new restore too: output can already wait from an earlier reveal.
+    session.armHiddenOutputRestoreForegroundDeadline()
     if (session.hiddenRestore.inFlight) {
-      session.armHiddenOutputRestoreForegroundDeadline()
       return true
     }
     if (!opts?.bypassScheduler) {

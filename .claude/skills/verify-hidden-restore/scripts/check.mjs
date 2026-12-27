@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks the hidden-restore model and replays its findings on the real code. SKILL.md explains the output.
+// Checks the hidden-restore model and replays its orders on the real code. SKILL.md explains the output.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -25,8 +25,6 @@ const INVARIANTS = [
   'WaitingOutputHasALimit',
   'LostPicturesAreAskedFor'
 ]
-const FINDINGS = ['deadline-after-reveal']
-const without = (finding) => FINDINGS.filter((name) => name !== finding)
 const SMALLEST = {
   MaxOut: 3,
   MaxHides: 2,
@@ -45,8 +43,7 @@ const SMALLEST = {
   TailReplay: false,
   InactiveSplit: false,
   CanDispose: false,
-  Broken: 'none',
-  Fixes: FINDINGS
+  Broken: 'none'
 }
 
 // `fails` names the invariant a run must break; a run without it must pass.
@@ -72,8 +69,8 @@ const RUNS = [
     fails: 'EveryGapHasARepair'
   },
   {
-    name: 'finding-deadline-after-reveal',
-    bounds: { MaxNulls: 1, Fixes: without('deadline-after-reveal') },
+    name: 'broken-deadline-after-reveal',
+    bounds: { MaxNulls: 1, Broken: 'deadline-after-reveal' },
     fails: 'WaitingOutputHasALimit'
   },
   {
@@ -335,9 +332,7 @@ async function main() {
     console.log(`${bad} UNEXPECTED. SKILL.md, "Read the result", says how to go on.`)
     return 1
   }
-  if (names.length === 0) {
-    console.log(`All as expected. Known bugs still in the code: ${FINDINGS.join(', ')}.`)
-  }
+  console.log('All as expected.')
   return 0
 }
 

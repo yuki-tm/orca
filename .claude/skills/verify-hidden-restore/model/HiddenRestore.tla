@@ -24,8 +24,7 @@ CONSTANTS
   TailReplay,     \* main keeps a short hidden tail to replay
   InactiveSplit,  \* the pane is not the focused split, so restores are spread
   CanDispose,
-  Broken,         \* one broken variant of the code, or "none"
-  Fixes           \* findings treated as fixed; the code today is {}
+  Broken          \* one broken variant of the code, or "none"
 
 VARIABLES main, wire, pane, tasks, replays
 vars == <<main, wire, pane, tasks, replays>>
@@ -228,8 +227,8 @@ AskSnapshot(x, t, iterations) ==
 Request(x, bypassScheduler) ==
   IF ~x.p.needed /\ x.p.pending = <<>> THEN x ELSE
   LET z == [x EXCEPT !.p.restorePty = TRUE]
-      y == IF "deadline-after-reveal" \in Fixes THEN ArmDeadline(z) ELSE z IN
-  IF y.p.inFlight # 0 THEN ArmDeadline(y)
+      y == IF Broken = "deadline-after-reveal" /\ z.p.inFlight = 0 THEN z ELSE ArmDeadline(z) IN
+  IF y.p.inFlight # 0 THEN y
   ELSE IF InactiveSplit /\ ~bypassScheduler THEN [y EXCEPT !.p.scheduled = TRUE]
   ELSE LET free == {t \in TaskIds : y.t[t].phase = "none"} IN
        IF free = {} THEN [y EXCEPT !.p.outOfTasks = TRUE]

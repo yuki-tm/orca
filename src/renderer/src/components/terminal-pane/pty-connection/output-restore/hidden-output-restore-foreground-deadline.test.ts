@@ -8,7 +8,10 @@ import { bindHiddenOutputFloodRepaint } from './hidden-output-flood-repaint'
 import { bindAbandonHiddenOutputRestore } from './hidden-output-restore-abandon'
 import { bindHiddenOutputRestoreChunk } from './hidden-output-restore-chunk'
 import { bindHiddenOutputRestoreDrain } from './hidden-output-restore-drain'
-import { HIDDEN_OUTPUT_RESTORE_FLOOD_SUPPRESS_MS } from './hidden-output-restore-limits'
+import {
+  HIDDEN_OUTPUT_RESTORE_FLOOD_SUPPRESS_MS,
+  HIDDEN_OUTPUT_RESTORE_FOREGROUND_TIMEOUT_MS
+} from './hidden-output-restore-limits'
 import { bindHiddenOutputRestoreRequest } from './hidden-output-restore-request'
 import {
   bindHiddenOutputRestoreDemand,
@@ -88,8 +91,11 @@ function createSnapshotRequests() {
         answers.push(resolve)
       })
   )
-  const answer = (request: number): void => {
-    answers[request]?.({ data: 'frame', cols: 80, rows: 24, seq: 100 })
+  const answer = (
+    request: number,
+    snapshot: unknown = { data: 'frame', cols: 80, rows: 24, seq: 100 }
+  ): void => {
+    answers[request]?.(snapshot)
   }
   return { getMainBufferSnapshot, answer }
 }
@@ -184,4 +190,25 @@ it('restores once more when the flood repaint comes due during a slow restore', 
   await vi.advanceTimersByTimeAsync(10_000)
   expect(writes).toEqual(['snapshot:frame', 'snapshot:frame'])
   expect(getMainBufferSnapshot).toHaveBeenCalledTimes(2)
+})
+
+it('limits how long output that already waited is held after the pane is shown again', async () => {
+  const { getMainBufferSnapshot, answer } = createSnapshotRequests()
+  const { session, writes } = createRevealedPane(getMainBufferSnapshot)
+  session.queueLiveChunkDuringRestore('live')
+  session.requestHiddenOutputRestoreIfNeeded()
+  session.deps.isVisibleRef.current = false
+  answer(0, null)
+  await vi.advanceTimersByTimeAsync(10_000)
+
+  session.deps.isVisibleRef.current = true
+  session.requestHiddenOutputRestoreIfNeeded()
+  await vi.advanceTimersByTimeAsync(HIDDEN_OUTPUT_RESTORE_FOREGROUND_TIMEOUT_MS)
+  expect(writes).toEqual(['gap-reset', 'live'])
+
+  await vi.advanceTimersByTimeAsync(HIDDEN_OUTPUT_RESTORE_FLOOD_SUPPRESS_MS)
+  answer(2)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(writes).toEqual(['gap-reset', 'live', 'snapshot:frame'])
+  expect(getMainBufferSnapshot).toHaveBeenCalledTimes(3)
 })

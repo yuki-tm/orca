@@ -228,4 +228,22 @@ describe('the promise on the real code', () => {
       expect(rig.screen()).toBe('abcde')
     }
   )
+
+  it('output that still waits after a second reveal is shown in time', async () => {
+    const rig = createRestoreRig({ openFits })
+    await rig.hide()
+    rig.print()
+    await rig.reveal()
+    await printLive(rig)
+    rig.answerSnapshot('unavailable')
+    await rig.hide()
+    await rig.deliverAll()
+    await rig.advance(PAST_DEADLINE_MS)
+    await rig.reveal()
+    await rig.deliverAll()
+    await rig.advance(PAST_DEADLINE_MS)
+    expect(rig.screen()).toBe('b')
+    await finishEverything(rig)
+    expect(rig.screen()).toBe('ab')
+  })
 })
