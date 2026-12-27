@@ -2,8 +2,9 @@
 (* One terminal pane whose hidden output is restored from a snapshot.        *)
 (* Output is numbered: 1 is the first character the terminal printed.        *)
 (* `main` is the main process, `wire` its messages to the pane in order,     *)
-(* `pane` the session fields (named after hiddenOutputRestore...), `tasks`   *)
-(* the running restore loops, `replays` the pane's rebuild queue.            *)
+(* `pane` the session's restore state objects, `tasks` the running restore    *)
+(* loops, `replays` the pane's rebuild queue. A "picture" is an inline image  *)
+(* that the terminal's program drew; no snapshot carries one.                *)
 (* SKILL.md maps every operator to its function in the code.                 *)
 EXTENDS Integers, Sequences, FiniteSets
 
@@ -18,6 +19,8 @@ CONSTANTS
   PendingCap,     \* chunks the pane keeps while a restore runs
   RetryMax, RearmMax, LoopMax,
   Images,         \* a snapshot names images, so the replay waits for them
+  Pictures,       \* output that main drops may draw a picture
+  KeptQueries,    \* output that waits when the pane hides may ask the terminal something
   TailReplay,     \* main keeps a short hidden tail to replay
   InactiveSplit,  \* the pane is not the focused split, so restores are spread
   CanDispose,
@@ -35,31 +38,36 @@ Range(s) == {s[i] : i \in 1..Len(s)}
 Count(from, to) == [i \in 1..(to - from) |-> from + i]
 TaskIds == 1..MaxTasks
 NoTask == [phase |-> "none"]
-NoLatch == [state |-> "none", episode |-> 0, tailStart |-> Null]
+NoLatch == [state |-> "none", episode |-> 0, tailStart |-> Null, picture |-> FALSE]
 World == [m |-> main, w |-> wire, p |-> pane, t |-> tasks, r |-> replays]
 Become(x) == /\ main' = x.m /\ wire' = x.w /\ pane' = x.p
              /\ tasks' = x.t /\ replays' = x.r
 
 (* ---------------- main: gate, queue and markers ---------------- *)
 
-SendMarker(x, reason, episode, tailStart) ==
+SendMarker(x, reason, episode, tailStart, picture) ==
   [x EXCEPT !.w = Append(@, [kind |-> "marker", reason |-> reason, seq |-> x.m.out,
-                             episode |-> episode, tailStart |-> tailStart])]
+                             episode |-> episode, tailStart |-> tailStart,
+                             picture |-> picture])]
 
 \* recordHiddenRendererPtyDataDrop; tailStart is Null when the drop cannot be kept
-RecordDrop(x, tailStart, keeps) ==
+RecordDrop(x, tailStart, keeps, draws) ==
   LET latch == x.m.latch IN
   IF latch.state = "unrevealed"
-  THEN IF latch.tailStart # Null /\ ~keeps
-       THEN SendMarker([x EXCEPT !.m.latch.tailStart = Null],
-                       "hidden-drop", latch.episode, Null)
-       ELSE x
+  THEN LET y == [x EXCEPT !.m.latch.picture = @ \/ draws,
+                          !.m.lostPicture = IF draws THEN latch.episode ELSE @] IN
+       IF latch.tailStart # Null /\ ~keeps
+       THEN SendMarker([y EXCEPT !.m.latch.tailStart = Null],
+                       "hidden-drop", latch.episode, Null, FALSE)
+       ELSE y
   ELSE LET episode == x.m.nextEpisode
            start == IF keeps THEN tailStart ELSE Null
            y == [x EXCEPT !.m.nextEpisode = @ + 1,
+                          !.m.lostPicture = IF draws THEN episode ELSE @,
                           !.m.latch = [state |-> "unrevealed", episode |-> episode,
-                                       tailStart |-> start]]
-       IN IF keeps THEN y ELSE SendMarker(y, "hidden-drop", episode, Null)
+                                       tailStart |-> start,
+                                       picture |-> draws \/ latch.picture]]
+       IN IF keeps THEN y ELSE SendMarker(y, "hidden-drop", episode, Null, FALSE)
 
 \* consumeHiddenRendererPtyDropMemory
 Ack(x, episode) ==
@@ -75,13 +83,15 @@ RevealInMain(x, sealed) ==
   ELSE SendMarker(
     [shown EXCEPT !.m.latch = IF Broken = "issue-15504" THEN NoLatch
                               ELSE [latch EXCEPT !.state = "awaiting-paint", !.tailStart = Null]],
-    "unhide", latch.episode, IF sealed THEN latch.tailStart ELSE Null)
+    "unhide", latch.episode, IF sealed THEN latch.tailStart ELSE Null, latch.picture)
 
-\* updateHiddenRendererPtyClaim
-HideInMain(x) ==
+OutputWaits == main.sent < main.out \/ main.capped
+
+\* updateHiddenRendererPtyClaim; queries that waited stay queued as a drop sentinel
+HideInMain(x, asks, draws) ==
   LET y == [x EXCEPT !.m.hidden = TRUE] IN
-  IF x.m.sent < x.m.out \/ x.m.capped
-  THEN RecordDrop([y EXCEPT !.m.sent = x.m.out, !.m.capped = FALSE], Null, FALSE)
+  IF OutputWaits
+  THEN RecordDrop([y EXCEPT !.m.sent = x.m.out, !.m.capped = asks], Null, FALSE, draws)
   ELSE y
 
 (* ---------------- pane: xterm and the stream position ---------------- *)
@@ -123,6 +133,15 @@ ClearDeadline(x) == [x EXCEPT !.p.deadline = "off"]
 NoteFlood(x) == [x EXCEPT !.p.suppressed = TRUE, !.p.floodTimer = "on"]
 
 Backpressure(x) == x.p.visible /\ (x.p.inFlight # 0 \/ x.p.suppressed)
+
+\* The program was asked to draw again, which covers every picture the pane heard of.
+Redrawn(x) ==
+  [x EXCEPT !.m.lostPicture = IF x.p.visible /\ @ <= x.p.latestEpisode THEN 0 ELSE @]
+
+\* requestInlineImageRedraw
+AskRedraw(x) ==
+  IF ~x.p.lostPicture \/ x.p.floodTimer # "off" THEN x
+  ELSE Redrawn([x EXCEPT !.p.lostPicture = FALSE])
 
 ClearBaseline(x) ==
   [x EXCEPT !.p.baseline = Null, !.p.expected = Null, !.p.windowStart = Null]
@@ -177,7 +196,7 @@ Abandon(x, quiet, snapshotPending, preserve) ==
              !.p.deadline = "off", !.p.retryAttempts = 0]
       banner == ~quiet /\ ~rearmed
       c == IF banner
-           THEN GapReset([b EXCEPT !.p.floodTimer = "off",
+           THEN GapReset([Redrawn(b) EXCEPT !.p.floodTimer = "off",
                   !.p.disclosed = IF p.visible /\ p.latestEpisode # 0 THEN p.latestEpisode ELSE @,
                   !.p.told = IF p.visible THEN Max(@, Arrived(x)) ELSE @])
            ELSE IF ~rearmed /\ ~preserve THEN GapReset(b) ELSE b
@@ -250,7 +269,10 @@ AfterReplay(x, t) ==
   LET task == x.t[t]
       a == Ack(SetBaseline(x, task.seq, task.start), task.episode)
       uncovered == a.p.unhideSeq # Null /\ task.seq < a.p.unhideSeq
-      needsFresh == a.p.fresh \/ uncovered
+      \* mustRestoreAgainForInlineImages
+      pictureOwed == /\ a.p.lostPicture /\ ~a.p.visible
+                     /\ Broken # "lost-picture-not-owed-while-hidden"
+      needsFresh == a.p.fresh \/ uncovered \/ pictureOwed
       b == [a EXCEPT !.p.replaying = Null, !.p.replayingStart = Null, !.p.fresh = FALSE,
                      !.p.unhideSeq = IF uncovered THEN @ ELSE Null]
       chunks == b.p.pending
@@ -260,7 +282,8 @@ AfterReplay(x, t) ==
       d == written.x
       quit(y) == Finish(Abandon(NoteFlood(y), TRUE, FALSE, FALSE), t)
   IN IF ~b.p.overflow /\ ~written.skipped /\ ~needsFresh
-     THEN Finish(ClearDeadline([d EXCEPT !.p.needed = FALSE, !.p.restorePty = FALSE]), t)
+     THEN Finish(AskRedraw(ClearDeadline(
+            [d EXCEPT !.p.needed = FALSE, !.p.restorePty = FALSE])), t)
      ELSE IF ~d.p.visible THEN Finish([d EXCEPT !.p.needed = TRUE], t)
      ELSE IF b.p.overflow \/ task.iterations >= LoopMax THEN quit(d)
      ELSE AskSnapshot(d, t, task.iterations)
@@ -371,10 +394,11 @@ OnMarker(x, msg) ==
   IF msg.episode # 0 /\ p.disclosed = msg.episode THEN x
   ELSE IF msg.episode = 0 /\ p.baseline # Null /\ msg.seq <= p.baseline THEN x
   ELSE IF msg.tailStart # Null /\ TailContinues(seen, msg.tailStart)
-  THEN Ack(Expect(Admit(seen, [from |-> msg.tailStart, to |-> msg.seq, whole |-> TRUE]).x, msg.seq),
-           msg.episode)
-  ELSE IF Backpressure(seen) THEN OnUnhideBackpressure(seen, msg, p.latestEpisode)
-  ELSE MarkGap(GapReset(seen))
+  THEN Ack(Expect(Admit(Redrawn(seen), [from |-> msg.tailStart, to |-> msg.seq, whole |-> TRUE]).x,
+                  msg.seq), msg.episode)
+  ELSE LET noted == [seen EXCEPT !.p.lostPicture = @ \/ msg.picture] IN
+       IF Backpressure(noted) THEN OnUnhideBackpressure(noted, msg, p.latestEpisode)
+       ELSE MarkGap(GapReset(noted))
 
 \* The loop after `await serializeHiddenOutputSnapshot`
 OnReply(x, msg) ==
@@ -389,7 +413,7 @@ OnReply(x, msg) ==
 
 Init ==
   /\ main = [out |-> 0, sent |-> 0, hidden |-> FALSE, capped |-> FALSE,
-             latch |-> NoLatch, nextEpisode |-> 1,
+             latch |-> NoLatch, nextEpisode |-> 1, lostPicture |-> 0,
              hides |-> 0, nulls |-> 0, capDrops |-> 0, others |-> 0]
   /\ wire = <<>>
   /\ pane = [visible |-> TRUE, disposed |-> FALSE, pty |-> 1,
@@ -399,7 +423,7 @@ Init ==
              scheduled |-> FALSE, abandonCycles |-> 0,
              replaying |-> Null, replayingStart |-> Null, unhideSeq |-> Null,
              scrollRestore |-> 0, latestEpisode |-> 0, disclosed |-> 0,
-             baseline |-> Null, expected |-> Null, windowStart |-> Null,
+             lostPicture |-> FALSE, baseline |-> Null, expected |-> Null, windowStart |-> Null,
              deadline |-> "off", floodTimer |-> "off", suppressed |-> FALSE,
              streamSeq |-> Null, streamExact |-> FALSE,
              screen |-> <<>>, newestShown |-> 0, told |-> 0,
@@ -409,16 +433,17 @@ Init ==
 
 Alive == ~pane.disposed
 
-TerminalPrints(keeps) ==
+TerminalPrints(keeps, draws) ==
   /\ Alive /\ main.out < MaxOut
-  /\ keeps => TailReplay /\ main.hidden
+  /\ draws => Pictures /\ main.hidden
+  /\ keeps => TailReplay /\ main.hidden /\ ~main.capped
               /\ (main.latch.state = "unrevealed" => main.latch.tailStart # Null)
   /\ LET x == [World EXCEPT !.m.out = @ + 1,
                             !.m.sent = IF main.hidden \/ main.capped THEN main.out + 1 ELSE @] IN
-     Become(IF main.hidden THEN RecordDrop(x, main.out, keeps) ELSE x)
+     Become(IF main.hidden THEN RecordDrop(x, main.out, keeps, draws) ELSE x)
 
 MainSendsOutput ==
-  /\ Alive /\ ~main.hidden /\ (main.sent < main.out \/ main.capped)
+  /\ Alive /\ OutputWaits /\ (~main.hidden \/ main.capped)
   /\ Become([World EXCEPT !.m.sent = main.out, !.m.capped = FALSE,
        !.w = Append(@, IF main.capped THEN [kind |-> "sentinel", to |-> main.out]
                        ELSE [kind |-> "data", from |-> main.sent, to |-> main.out])])
@@ -427,11 +452,13 @@ MainQueueOverflows ==
   /\ Alive /\ ~main.hidden /\ ~main.capped /\ main.sent < main.out
   /\ main.capDrops < MaxCapDrops
   /\ Become(SendMarker([World EXCEPT !.m.sent = main.out, !.m.capped = TRUE, !.m.capDrops = @ + 1],
-                       "pending-cap", 0, Null))
+                       "pending-cap", 0, Null, FALSE))
 
-PaneIsHidden ==
+PaneIsHidden(asks, draws) ==
   /\ Alive /\ pane.visible /\ main.hides < MaxHides
-  /\ Become(HideInMain([World EXCEPT !.p.visible = FALSE, !.m.hides = @ + 1]))
+  /\ asks => KeptQueries /\ OutputWaits
+  /\ draws => Pictures /\ OutputWaits
+  /\ Become(HideInMain([World EXCEPT !.p.visible = FALSE, !.m.hides = @ + 1], asks, draws))
 
 PaneIsRevealed(sealed) ==
   /\ Alive /\ ~pane.visible
@@ -494,7 +521,8 @@ DeadlinePasses ==
               ELSE LET z == SetBaseline(x, p.replaying, p.replayingStart) IN
                    IF needsRepaint THEN NoteFlood(z) ELSE z
      IN Become(IF ~p.restorePty \/ ~p.visible THEN x
-               ELSE Abandon(y, replayed, ~replayed /\ p.inFlight # 0, replayed /\ ~needsRepaint))
+               ELSE AskRedraw(
+                 Abandon(y, replayed, ~replayed /\ p.inFlight # 0, replayed /\ ~needsRepaint)))
 
 FloodRepaintIsDue ==
   /\ Alive /\ pane.floodTimer # "off"
@@ -502,8 +530,9 @@ FloodRepaintIsDue ==
                               !.p.fresh = @ \/ ("repaint-during-restore" \in Fixes /\ pane.inFlight # 0)] IN
      Become(IF pane.floodTimer = "on" THEN MarkNeeded(x) ELSE x)
 
+\* The repaint timer starts together with the suppression, so it never outlasts it.
 FloodSuppressionEnds ==
-  /\ Alive /\ pane.suppressed
+  /\ Alive /\ pane.suppressed /\ pane.floodTimer # "stale"
   /\ Become([World EXCEPT !.p.suppressed = FALSE])
 
 RetryIsDue ==
@@ -520,12 +549,14 @@ PaneMovesToAnotherTerminal ==
   /\ Alive /\ pane.pty <= MaxRebinds
   /\ LET x == ClearRestore(World) IN
      Become([x EXCEPT
-       !.p.pty = @ + 1, !.p.latestEpisode = 0, !.p.disclosed = 0,
+       !.p.pty = @ + 1, !.p.latestEpisode = 0, !.p.disclosed = 0, !.p.lostPicture = FALSE,
        !.p.baseline = Null, !.p.expected = Null, !.p.windowStart = Null,
-       !.p.floodTimer = IF @ = "off" THEN "off" ELSE "stale",
+       \* A repaint held for a scrolled-up user is let go when the new terminal starts.
+       !.p.floodTimer = IF @ = "on" /\ pane.suppressed THEN "stale" ELSE "off",
        !.p.streamSeq = Null, !.p.streamExact = FALSE,
        !.p.screen = <<>>, !.p.newestShown = 0, !.p.told = 0,
        !.m.out = 0, !.m.sent = 0, !.m.capped = FALSE, !.m.latch = NoLatch,
+       !.m.lostPicture = 0,
        !.w = SelectSeq(@, LAMBDA msg : msg.kind = "reply")])
 
 PaneIsClosed ==
@@ -535,10 +566,10 @@ PaneIsClosed ==
      Become(IF old = 0 THEN x ELSE [x EXCEPT !.t[old].valid = FALSE])
 
 Next ==
-  \/ \E keeps \in BOOLEAN : TerminalPrints(keeps)
+  \/ \E keeps, draws \in BOOLEAN : TerminalPrints(keeps, draws)
   \/ MainSendsOutput
   \/ MainQueueOverflows
-  \/ PaneIsHidden
+  \/ \E asks, draws \in BOOLEAN : PaneIsHidden(asks, draws)
   \/ \E sealed \in BOOLEAN : PaneIsRevealed(sealed)
   \/ \E t \in TaskIds, empty \in BOOLEAN : MainAnswersSnapshot(t, empty)
   \/ MessageArrives
@@ -597,6 +628,15 @@ EveryGapHasARepair ==
 WaitingOutputHasALimit ==
   (/\ ~pane.disposed /\ pane.visible /\ (pane.pending # <<>> \/ pane.overflow))
   => pane.deadline # "off" \/ \E t \in TaskIds : tasks[t].phase = "read"
+
+\* A picture that main dropped is on record until the program is asked to draw it again.
+LostPicturesAreAskedFor ==
+  \/ pane.disposed \/ main.lostPicture = 0
+  \/ main.hidden /\ main.latch.state # "none" /\ main.latch.picture
+  \/ \E i \in 1..Len(wire) : wire[i].kind = "marker" /\ wire[i].picture
+  \/ /\ pane.lostPicture
+     /\ \/ pane.inFlight # 0 \/ pane.floodTimer = "on"
+        \/ pane.needed /\ (~pane.visible \/ pane.scheduled \/ pane.retryTimer)
 
 \* Not a promise of the app: the bound MaxTasks was large enough.
 ModelHasEnoughTasks == ~pane.outOfTasks

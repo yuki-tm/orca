@@ -18,7 +18,7 @@ export function createRestoreRig(options: {
   const main = createMainStandIn(options)
   const { wire } = main
   let bound = main.ptys[0]
-  const { session, terminal, isVisibleRef } = createRestorePane(() => bound.id)
+  const { session, terminal, isVisibleRef, redraws } = createRestorePane(() => bound.id)
   session.syncHiddenRendererPtyDelivery()
 
   const settle = (): Promise<unknown> => vi.advanceTimersByTimeAsync(REPLIES_SETTLE_MS)
@@ -27,9 +27,10 @@ export function createRestoreRig(options: {
     session,
     settle,
     advance: (ms: number): Promise<unknown> => vi.advanceTimersByTimeAsync(ms),
-    print(count = 1): void {
+    redraws,
+    print(count = 1, carries?: { picture?: boolean; query?: boolean }): void {
       for (let printed = 0; printed < count; printed += 1) {
-        main.print(bound)
+        main.print(bound, carries)
       }
     },
     /** Main hands its queued output to the pane as one message. */
@@ -37,6 +38,8 @@ export function createRestoreRig(options: {
       const pty = bound
       const from = pty.sent
       const to = pty.out
+      pty.queuedPicture = false
+      pty.queuedQuery = false
       if (pty.capped) {
         pty.capped = false
         wire.push(() => {
@@ -124,6 +127,7 @@ export function createRestoreRig(options: {
         .trim()
     },
     printed: (): string => printedText(bound, 0, bound.out),
+    mainOwesNotice: (): boolean => bound.capped === true,
     wireLength: (): number => wire.length,
     openSnapshotRequests: (): number => main.snapshotRequests.length,
     openImageReads: (): number => main.imageReads.length

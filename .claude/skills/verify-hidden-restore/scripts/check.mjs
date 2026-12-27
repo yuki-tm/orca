@@ -22,7 +22,8 @@ const INVARIANTS = [
   'OutputIsInOrder',
   'OnlyTheCurrentTerminalIsWritten',
   'EveryGapHasARepair',
-  'WaitingOutputHasALimit'
+  'WaitingOutputHasALimit',
+  'LostPicturesAreAskedFor'
 ]
 const FINDINGS = [
   'abandoned-replay',
@@ -44,6 +45,8 @@ const SMALLEST = {
   RearmMax: 1,
   LoopMax: 2,
   Images: true,
+  Pictures: false,
+  KeptQueries: false,
   TailReplay: false,
   InactiveSplit: false,
   CanDispose: false,
@@ -60,6 +63,8 @@ const RUNS = [
   { name: 'other-rebuild', bounds: { MaxOthers: 1 } },
   { name: 'rebind-and-close', bounds: { MaxHides: 1, MaxRebinds: 1, CanDispose: true } },
   { name: 'no-images', bounds: { Images: false } },
+  { name: 'lost-pictures', bounds: { Pictures: true, Images: false } },
+  { name: 'waiting-questions', bounds: { KeptQueries: true } },
 
   {
     name: 'finding-abandoned-replay',
@@ -79,6 +84,11 @@ const RUNS = [
   {
     name: 'finding-sentinel-during-restore',
     bounds: { MaxHides: 1, MaxCapDrops: 1, Fixes: without('sentinel-during-restore') },
+    fails: 'EveryGapHasARepair'
+  },
+  {
+    name: 'finding-sentinel-during-restore-by-question',
+    bounds: { KeptQueries: true, Fixes: without('sentinel-during-restore') },
     fails: 'EveryGapHasARepair'
   },
 
@@ -113,6 +123,11 @@ const RUNS = [
     fails: 'EveryGapHasARepair'
   },
   {
+    name: 'broken-lost-picture-not-owed-while-hidden',
+    bounds: { Pictures: true, Images: false, Broken: 'lost-picture-not-owed-while-hidden' },
+    fails: 'LostPicturesAreAskedFor'
+  },
+  {
     name: 'broken-issue-15504',
     bounds: { MaxNulls: 2, TailReplay: true, Broken: 'issue-15504' },
     fails: 'EveryGapHasARepair'
@@ -132,6 +147,16 @@ const RUNS = [
     name: 'wide-split-tail-and-rebuild',
     wide: true,
     bounds: { InactiveSplit: true, TailReplay: true, MaxNulls: 1, MaxOthers: 1 }
+  },
+  {
+    name: 'wide-overflow-questions-and-pictures',
+    wide: true,
+    bounds: { MaxCapDrops: 1, KeptQueries: true, Pictures: true, Images: false }
+  },
+  {
+    name: 'wide-rebind-split-and-pictures',
+    wide: true,
+    bounds: { MaxTasks: 5, MaxRebinds: 1, InactiveSplit: true, Pictures: true, Images: false }
   }
 ]
 const REPLAYS = 'real-code-replays'
@@ -257,14 +282,14 @@ async function replayOnRealCode() {
   const { code, text } = await run(
     process.execPath,
     [
-      join(root, 'node_modules/vitest/vitest.mjs'),
+      join(root, 'config/scripts/test-runtime/execution-policy/run-vitest.mjs'),
       'run',
       '--config',
       join(skill, 'replay/vitest.config.mts'),
       '--maxWorkers=1',
       '--reporter=verbose'
     ],
-    { cwd: root, env: { ...process.env, ORCA_BACKGROUND_LAUNCH: '1', NO_COLOR: '1' } }
+    { cwd: root, env: { ...process.env, NO_COLOR: '1' } }
   )
   writeFileSync(join(folder, 'vitest.out'), text)
   const failed = [...text.matchAll(/^\s*× (?:.* > )?(.+?)(?: \d+ms)?$/gm)].map((match) => match[1])

@@ -24,6 +24,10 @@ export type Pty = {
   out: number
   sent: number
   capped?: boolean
+  /** Output that waits in main's queue asks the terminal a question. */
+  queuedQuery?: boolean
+  /** Output that waits in main's queue draws a picture. */
+  queuedPicture?: boolean
 }
 
 export function printedText(pty: Pty, from: number, to: number): string {
@@ -53,26 +57,26 @@ export function createMainStandIn(options: { images?: boolean; retainTail?: bool
     pty: Pty,
     reason: string,
     episode?: number,
-    hiddenTail?: unknown,
-    markerSeq = pty.out
+    revealed: { hiddenTail?: unknown; droppedInlineImage?: true } = {}
   ): void => {
     const event = {
       id: pty.id,
       reason,
-      markerSeq,
+      markerSeq: pty.out,
       ...(episode === undefined ? {} : { hiddenDropEpisode: episode }),
-      ...(hiddenTail ? { hiddenTail } : {})
+      ...revealed
     }
     wire.push(() => onMarker(event))
   }
-  const recordDrop = (pty: Pty, chars: number, tailStart?: number): void => {
+  const recordDrop = (pty: Pty, chars: number, picture: boolean, tailStart?: number): void => {
     const drop = recordHiddenRendererPtyDataDrop(
       pty.id,
       chars,
       true,
       tailStart === undefined
         ? undefined
-        : { data: printedText(pty, tailStart, pty.out), startSeq: tailStart, startsAtGround: true }
+        : { data: printedText(pty, tailStart, pty.out), startSeq: tailStart, startsAtGround: true },
+      picture
     )
     if (drop.shouldEmitRestoreMarker) {
       sendMarker(pty, 'hidden-drop', drop.hiddenDropEpisode)
@@ -95,19 +99,20 @@ export function createMainStandIn(options: { images?: boolean; retainTail?: bool
       if (pty.sent < pty.out || pty.capped) {
         const chars = pty.out - pty.sent
         pty.sent = pty.out
-        pty.capped = false
-        recordDrop(pty, chars)
+        // Main keeps the questions of a mounted pane, and drops output until they are sent.
+        pty.capped = pty.queuedQuery === true
+        recordDrop(pty, chars, pty.queuedPicture === true)
+        pty.queuedPicture = false
       }
       return
     }
     const revealed = unmarkHiddenRendererPty(ptyId)
     if (revealed.droppedWhileHidden) {
-      sendMarker(
-        pty,
-        'unhide',
-        revealed.hiddenDropEpisode,
-        sealHiddenPtyTail(ptyId, revealed.hiddenTail, pty.out)
-      )
+      const hiddenTail = sealHiddenPtyTail(ptyId, revealed.hiddenTail, pty.out)
+      sendMarker(pty, 'unhide', revealed.hiddenDropEpisode, {
+        ...(hiddenTail ? { hiddenTail } : {}),
+        ...(revealed.droppedInlineImage ? { droppedInlineImage: true } : {})
+      })
     }
   }
 
@@ -141,15 +146,23 @@ export function createMainStandIn(options: { images?: boolean; retainTail?: bool
     wire,
     snapshotRequests,
     imageReads,
-    print(pty: Pty): void {
+    print(pty: Pty, carries: { picture?: boolean; query?: boolean } = {}): void {
       const startSeq = pty.out
       pty.out += 1
       if (isHiddenRendererPty(pty.id)) {
-        const queued = pty.sent < startSeq
+        const queued = pty.sent < startSeq || pty.capped
         pty.sent = pty.out
-        recordDrop(pty, 1, options.retainTail && !queued ? startSeq : undefined)
+        recordDrop(
+          pty,
+          1,
+          carries.picture === true,
+          options.retainTail && !queued ? startSeq : undefined
+        )
       } else if (pty.capped) {
         pty.sent = pty.out
+      } else {
+        pty.queuedPicture ||= carries.picture
+        pty.queuedQuery ||= carries.query
       }
     },
     /** The queue overflows: main drops these bytes and all that follow until the next flush. */

@@ -1,12 +1,11 @@
 import { Terminal } from '@xterm/headless'
 import { createTerminalStructuralReplayCoordinator } from '../../../../src/renderer/src/lib/pane-manager/terminal-replay/terminal-structural-replay-coordinator'
 import type { ConnectPanePtySession } from '../../../../src/renderer/src/components/terminal-pane/pty-connection/connect-pane-pty-session'
-import { bindDeferredColdRestoreAndSnapshot } from '../../../../src/renderer/src/components/terminal-pane/pty-connection/deferred-cold-restore-and-snapshot'
 import { bindSnapshotKittyKeyboardModes } from '../../../../src/renderer/src/components/terminal-pane/pty-connection/emulation/snapshot-kitty-keyboard-modes'
 import { bindFreshSpawnFollowReset } from '../../../../src/renderer/src/components/terminal-pane/pty-connection/output/fresh-spawn-follow-reset'
 import { bindForegroundOutputRefresh } from '../../../../src/renderer/src/components/terminal-pane/pty-connection/output/foreground-output-refresh'
 import { bindLiveDataCallback } from '../../../../src/renderer/src/components/terminal-pane/pty-connection/output/live-data-callback'
-import { bindRendererOrderedSequence } from '../../../../src/renderer/src/components/terminal-pane/pty-connection/output/renderer-ordered-sequence'
+import { RendererOrderedSequence } from '../../../../src/renderer/src/components/terminal-pane/pty-connection/output/renderer-ordered-sequence'
 import { bindWritePtyOutputToXterm } from '../../../../src/renderer/src/components/terminal-pane/pty-connection/output/write-pty-output-to-xterm'
 import { bindHiddenOutputFloodRepaint } from '../../../../src/renderer/src/components/terminal-pane/pty-connection/output-restore/hidden-output-flood-repaint'
 import { bindAbandonHiddenOutputRestore } from '../../../../src/renderer/src/components/terminal-pane/pty-connection/output-restore/hidden-output-restore-abandon'
@@ -17,10 +16,10 @@ import { bindHiddenOutputRestoreSnapshot } from '../../../../src/renderer/src/co
 import {
   bindHiddenOutputRestoreDemand,
   bindHiddenOutputRestorePtyReset,
-  bindHiddenOutputRestoreReset
+  bindHiddenOutputRestoreReset,
+  initializeHiddenOutputRestoreState
 } from '../../../../src/renderer/src/components/terminal-pane/pty-connection/output-restore/hidden-output-restore-state'
 import { bindSerializeHiddenOutputSnapshot } from '../../../../src/renderer/src/components/terminal-pane/pty-connection/output-restore/hidden-output-snapshot-serialize'
-import { paneSessionStub } from '../../../../src/renderer/src/components/terminal-pane/pty-connection/test-fixtures/pane-session-stub'
 import { TerminalStreamPosition } from '../../../../src/renderer/src/components/terminal-pane/pty-transport/delivery/terminal-stream-position'
 import { TerminalKittyKeyboardModeTracker } from '../../../../src/shared/terminal/protocol/input-modes/terminal-kitty-keyboard-mode-tracker'
 import { GRID } from './main-stand-in'
@@ -30,6 +29,13 @@ type Loose = Record<string, unknown>
 function named<T>(value: unknown): T {
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: a rig stands in for app objects and supplies the members this path reads.
   return value as T
+}
+
+/** Members as given; every other one is a no-op the restore does not own. */
+function paneSessionStub(members: Loose): Loose {
+  return new Proxy(members, {
+    get: (target, key) => (typeof key === 'string' && key in target ? target[key] : () => undefined)
+  })
 }
 
 /** A pane session with the app's own restore functions bound to a headless terminal. */
@@ -65,7 +71,7 @@ export function createRestorePane(getPtyId: () => string) {
       idleCursorReset: { processOutput: (data: string) => data, request: () => '' },
       paneStartup: null,
       mainSideEffectAuthority: true,
-      deferredReattachLiveData: null,
+      reattachDeferral: { active: false },
       pendingReplayData: null,
       pendingHiddenSnapshotFit: null,
       legacyRelayBridgePtyId: null,
@@ -87,10 +93,10 @@ export function createRestorePane(getPtyId: () => string) {
       shouldSkipHiddenRendererOutput: () => false
     })
   )
-  bindDeferredColdRestoreAndSnapshot(session)
+  initializeHiddenOutputRestoreState(session)
+  session.rendererSequence = new RendererOrderedSequence(session)
   bindFreshSpawnFollowReset(session)
   bindSnapshotKittyKeyboardModes(session)
-  bindRendererOrderedSequence(session)
   bindForegroundOutputRefresh(session)
   bindHiddenOutputFloodRepaint(session)
   bindHiddenOutputRestoreDemand(session)
@@ -104,10 +110,12 @@ export function createRestorePane(getPtyId: () => string) {
   bindHiddenOutputRestoreRequest(session)
   bindWritePtyOutputToXterm(session)
   bindLiveDataCallback(session)
+  const redraws: string[] = []
   const loose = named<Loose>(session)
+  loose.requestRemoteProgramRedraw = (reason: string): void => void redraws.push(reason)
   loose.writePtyOutputToXterm = (data: string): void => terminal.write(data)
   loose.writeReplayData = (data: string): void => terminal.write(data)
   loose.schedulePendingStartupCommandDelivery = (): void => {}
   loose.writeReplayEpilogue = (data: string): void => terminal.write(data)
-  return { session, terminal, isVisibleRef }
+  return { session, terminal, isVisibleRef, redraws }
 }
