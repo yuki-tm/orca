@@ -526,9 +526,9 @@ DeadlinePasses ==
 
 FloodRepaintIsDue ==
   /\ Alive /\ pane.floodTimer # "off"
-  /\ LET x == [World EXCEPT !.p.floodTimer = "off",
-                              !.p.fresh = @ \/ ("repaint-during-restore" \in Fixes /\ pane.inFlight # 0)] IN
-     Become(IF pane.floodTimer = "on" THEN MarkNeeded(x) ELSE x)
+  /\ LET x == [World EXCEPT !.p.floodTimer = "off"] IN
+     Become(IF pane.floodTimer # "on" THEN x
+            ELSE IF Broken = "repaint-during-restore" THEN MarkNeeded(x) ELSE MarkGap(x))
 
 \* The repaint timer starts together with the suppression, so it never outlasts it.
 FloodSuppressionEnds ==

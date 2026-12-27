@@ -4,7 +4,6 @@ import {
   LONG_WAIT_MS,
   openFits,
   PAST_DEADLINE_MS,
-  PAST_REPAINT_MS,
   printLive,
   revealAfterHiddenOutput,
   setUpFakeTime
@@ -35,27 +34,6 @@ describe('known findings on the real code', () => {
       expect(rig.screen()).toBe('abcdf')
     }
   )
-
-  it('repaint-during-restore: a repair that comes due during a slow restore is forgotten', async () => {
-    const rig = createRestoreRig({ openFits })
-    rig.print()
-    await rig.hide()
-    await rig.deliverAll()
-    await rig.reveal()
-    rig.answerSnapshot()
-    await rig.deliverAll()
-    await rig.hide()
-    rig.print()
-    await rig.reveal()
-    await rig.deliverAll()
-    await rig.advance(PAST_REPAINT_MS)
-    await rig.finishReplay()
-    await rig.advance(LONG_WAIT_MS)
-    expect(rig.openSnapshotRequests()).toBe(0)
-    await printLive(rig)
-    await rig.advance(LONG_WAIT_MS)
-    expect(rig.screen()).toBe('ac')
-  })
 
   it('deadline-after-reveal: waiting output has no time limit after a second reveal', async () => {
     const rig = createRestoreRig({ openFits })

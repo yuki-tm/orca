@@ -25,7 +25,7 @@ const INVARIANTS = [
   'WaitingOutputHasALimit',
   'LostPicturesAreAskedFor'
 ]
-const FINDINGS = ['abandoned-replay', 'repaint-during-restore', 'deadline-after-reveal']
+const FINDINGS = ['abandoned-replay', 'deadline-after-reveal']
 const without = (finding) => FINDINGS.filter((name) => name !== finding)
 const SMALLEST = {
   MaxOut: 3,
@@ -67,8 +67,8 @@ const RUNS = [
     fails: 'NewerOutputStaysOnScreen'
   },
   {
-    name: 'finding-repaint-during-restore',
-    bounds: { Fixes: without('repaint-during-restore') },
+    name: 'broken-repaint-during-restore',
+    bounds: { Broken: 'repaint-during-restore' },
     fails: 'EveryGapHasARepair'
   },
   {

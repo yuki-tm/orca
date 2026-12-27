@@ -9,6 +9,7 @@ import {
   LONG_WAIT_MS,
   openFits,
   PAST_DEADLINE_MS,
+  PAST_REPAINT_MS,
   printLive,
   revealAfterHiddenOutput,
   setUpFakeTime
@@ -187,6 +188,25 @@ describe('the promise on the real code', () => {
     await rig.deliverAll()
     await rig.answerImages()
     await rig.finishReplay()
+    await finishEverything(rig)
+    expect(rig.screen()).toBe('ab')
+  })
+
+  it('a repair that comes due during a slow restore is still done', async () => {
+    const rig = createRestoreRig({ openFits })
+    rig.print()
+    await rig.hide()
+    await rig.deliverAll()
+    await rig.reveal()
+    rig.answerSnapshot()
+    await rig.deliverAll()
+    await rig.hide()
+    rig.print()
+    await rig.reveal()
+    await rig.deliverAll()
+    await rig.advance(PAST_REPAINT_MS)
+    await rig.finishReplay()
+    expect(rig.openSnapshotRequests()).toBe(1)
     await finishEverything(rig)
     expect(rig.screen()).toBe('ab')
   })

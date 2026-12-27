@@ -169,3 +169,19 @@ it('restores again on reveal when main dropped output during a restore that ends
   expect(writes).toEqual(['snapshot:frame', 'snapshot:frame'])
   expect(getMainBufferSnapshot).toHaveBeenCalledTimes(2)
 })
+
+it('restores once more when the flood repaint comes due during a slow restore', async () => {
+  const { getMainBufferSnapshot, answer } = createSnapshotRequests()
+  const { session, writes } = createRevealedPane(getMainBufferSnapshot)
+  session.markHiddenOutputRestoreNeeded()
+  session.noteHiddenOutputRestoreFloodBackpressure()
+  await vi.advanceTimersByTimeAsync(HIDDEN_OUTPUT_RESTORE_FLOOD_SUPPRESS_MS)
+  expect(getMainBufferSnapshot).toHaveBeenCalledTimes(1)
+
+  answer(0)
+  await vi.advanceTimersByTimeAsync(0)
+  answer(1)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(writes).toEqual(['snapshot:frame', 'snapshot:frame'])
+  expect(getMainBufferSnapshot).toHaveBeenCalledTimes(2)
+})
