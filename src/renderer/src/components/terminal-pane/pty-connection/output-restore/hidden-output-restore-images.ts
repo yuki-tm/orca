@@ -1,5 +1,5 @@
-import { withTimeout } from '../../../../../../shared/concurrency/promise-timeout-fallback'
-import { splitAtAlternateScreenEntry } from '../../../../../../shared/terminal/protocol/escape/terminal-alternate-screen-split'
+import { withTimeout } from '#shared/concurrency/promise-timeout-fallback'
+import { splitAtAlternateScreenEntry } from '#shared/terminal/protocol/escape/terminal-alternate-screen-split'
 import { buildMainModelSnapshotReplayWrites } from '../../snapshots/terminal-snapshot-replay-paint'
 import { namePlaceholderImages, readPlaceholderImages } from '../reattach/placeholder-image-restore'
 import type { ConnectPanePtySession } from '../connect-pane-pty-session'

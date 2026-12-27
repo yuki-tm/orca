@@ -1,7 +1,7 @@
 import { Terminal } from '@xterm/headless'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { primeTerminalImageAddon } from '@/lib/pane-manager/terminal-rendering/terminal-image-addon-loader'
-import { TerminalKittyKeyboardModeTracker } from '../../../../../../shared/terminal/protocol/input-modes/terminal-kitty-keyboard-mode-tracker'
+import { TerminalKittyKeyboardModeTracker } from '#shared/terminal/protocol/input-modes/terminal-kitty-keyboard-mode-tracker'
 import { TerminalStreamPosition } from '../../pty-transport/delivery/terminal-stream-position'
 import type { ConnectPanePtySession } from '../connect-pane-pty-session'
 import { bindSnapshotKittyKeyboardModes } from '../emulation/snapshot-kitty-keyboard-modes'
