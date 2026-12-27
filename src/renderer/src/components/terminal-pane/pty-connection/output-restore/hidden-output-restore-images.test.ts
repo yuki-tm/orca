@@ -6,13 +6,18 @@ import { TerminalStreamPosition } from '../../pty-transport/delivery/terminal-st
 import type { ConnectPanePtySession } from '../connect-pane-pty-session'
 import { bindSnapshotKittyKeyboardModes } from '../emulation/snapshot-kitty-keyboard-modes'
 import { bindFreshSpawnFollowReset } from '../output/fresh-spawn-follow-reset'
-import { paneSessionStub } from '../test-fixtures/pane-session-stub'
+import { RendererOrderedSequence } from '../output/renderer-ordered-sequence'
 import { bindAbandonHiddenOutputRestore } from './hidden-output-restore-abandon'
 import { bindHiddenOutputRestoreChunk } from './hidden-output-restore-chunk'
 import { bindHiddenOutputRestoreDrain } from './hidden-output-restore-drain'
 import { bindHiddenOutputRestoreRequest } from './hidden-output-restore-request'
 import { bindHiddenOutputRestoreSnapshot } from './hidden-output-restore-snapshot'
-import { initializeHiddenOutputRestoreState } from './hidden-output-restore-state'
+import {
+  bindHiddenOutputRestoreDemand,
+  bindHiddenOutputRestorePtyReset,
+  bindHiddenOutputRestoreReset,
+  initializeHiddenOutputRestoreState
+} from './hidden-output-restore-state'
 import { bindSerializeHiddenOutputSnapshot } from './hidden-output-snapshot-serialize'
 
 const SNAPSHOT_SEQ = 100
@@ -29,6 +34,13 @@ const SNAPSHOT = {
 }
 
 const imagesFor = (imageIds: number[]): string[] => imageIds.map((id) => `\x1b_Gimage ${id}\x1b\\`)
+
+/** Members as given; every other one is a no-op the restore does not own. */
+function paneSessionStub(members: Record<string, unknown>): Record<string, unknown> {
+  return new Proxy(members, {
+    get: (target, key) => (typeof key === 'string' && key in target ? target[key] : () => undefined)
+  })
+}
 
 /** A shown pane with live output queued behind a restore, which the caller starts. */
 function createShownPane(options: {
@@ -62,7 +74,11 @@ function createShownPane(options: {
     canUseHiddenOutputSnapshot: () => true,
     admitStreamBytes: (data: string) => data
   }) as unknown as ConnectPanePtySession
+  session.rendererSequence = new RendererOrderedSequence(session)
   initializeHiddenOutputRestoreState(session)
+  bindHiddenOutputRestoreDemand(session)
+  bindHiddenOutputRestoreReset(session)
+  bindHiddenOutputRestorePtyReset(session)
   bindFreshSpawnFollowReset(session)
   bindSnapshotKittyKeyboardModes(session)
   bindHiddenOutputRestoreChunk(session)
