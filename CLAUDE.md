@@ -14,7 +14,14 @@ A personal copy of [stablyai/orca](https://github.com/stablyai/orca) that carrie
 
 ## Pull upstream into `main`
 
-`upstream` is `https://github.com/stablyai/orca.git`, fetch only. If a clone lacks it, run `git remote add -t main --no-tags upstream https://github.com/stablyai/orca.git`.
+`upstream` is `https://github.com/stablyai/orca.git`, fetch only. If a clone lacks it, add it and block pushes to it:
+
+```bash
+git remote add -t main --no-tags upstream https://github.com/stablyai/orca.git
+git remote set-url --push upstream no-pushing-to-upstream
+```
+
+Then pull:
 
 ```bash
 git fetch origin
@@ -27,4 +34,11 @@ pnpm tc && pnpm check:changed --base=upstream/main   # checks our edits, not all
 
 A merge without conflicts can still break our edits, so fix what `pnpm tc` reports and run the tests for the files we changed.
 
-Then open the pull request with `gh pr create --repo yuki-tm/orca --base main --head sync/upstream`. Land it with a merge commit, then delete `sync/upstream`. Do not squash or rebase it: Git would lose track of what came from upstream, and the next pull would conflict again.
+Then commit the fixes and open the pull request:
+
+```bash
+git push -u origin sync/upstream
+gh pr create --repo yuki-tm/orca --base main --head sync/upstream --title '<title>' --body-file <file>
+```
+
+Land it with a merge commit, then delete `sync/upstream` locally and on GitHub. Do not squash or rebase it: Git would lose track of what came from upstream, and the next pull would conflict again.
