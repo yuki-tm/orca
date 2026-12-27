@@ -6,9 +6,9 @@ A personal copy of [stablyai/orca](https://github.com/stablyai/orca) that carrie
 
 - **Trunk:** `mine`. Start branches from it and merge finished work into it. `main` mirrors upstream and gets no edits of ours.
 - **Commands:** in `AGENTS.md` (Checks) and [`docs/development.md`](docs/development.md) (install, build, scripts). A fresh worktree needs `pnpm install` and `pnpm -C mobile install --frozen-lockfile`.
-- **CI:** do not count on it here. Where `AGENTS.md` leaves the full suite to CI, say what you ran and what stayed untested.
-- **Proof:** for a component, `pnpm fixtures:shot <id>` ([fixtures](docs/agents-md-refs/component-fixtures.md)). For app behavior, a dev build with `ORCA_BACKGROUND_LAUNCH=1` and a CDP screenshot of the hidden window. Tests and typechecks decide right or wrong; the owner judges looks.
-- **Dev builds write outside their profile:** they install agent hooks in `~/.claude` and other agents' settings. Run them with a throwaway `HOME`.
+- **CI:** `PR Checks` (`pr.yml`) runs only on pull requests, so put work into `mine` through one on this fork; a direct commit gets no checks. It skips jobs the change does not touch (`xterm patch sync` runs when an xterm patch changes), so say what stayed untested.
+- **Proof:** for a component, `pnpm fixtures:shot <id>` ([fixtures](docs/agents-md-refs/component-fixtures.md)). For app behavior, the [`verify-orca`](.claude/skills/verify-orca/SKILL.md) skill. Tests and typechecks decide right or wrong; the owner judges looks.
+- **Dev builds write outside their profile:** they install agent hooks in `~/.claude` and other agents' settings. A throwaway `HOME` is not enough: start them with `verify-orca`, which sandboxes the build.
 - **Small diffs:** put our notes and scripts in new files, and edit upstream's files only when there is no other way, so merges stay easy.
 - **Limits:** nothing goes to stablyai: no push, issue, pull request or comment. This repo is public: no local paths, names or secrets in a commit. The code is MIT; keep `LICENSE`.
 
@@ -25,4 +25,4 @@ pnpm install && pnpm -C mobile install --frozen-lockfile
 pnpm tc && pnpm check:changed
 ```
 
-Then merge `sync/upstream` into `mine`. Merge, do not rebase: `mine` is published.
+Then merge `sync/upstream` into `mine` through a pull request. Merge, do not rebase: `mine` is published.
