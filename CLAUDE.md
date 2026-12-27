@@ -6,7 +6,7 @@ A personal copy of [stablyai/orca](https://github.com/stablyai/orca) that carrie
 
 - **Trunk:** `mine`. Start branches from it and merge finished work into it. `main` mirrors upstream and gets no edits of ours.
 - **Commands:** in `AGENTS.md` (Checks) and [`docs/development.md`](docs/development.md) (install, build, scripts). A fresh worktree needs `pnpm install` and `pnpm -C mobile install --frozen-lockfile`.
-- **CI:** `PR Checks` (`pr.yml`) runs only on pull requests, so put work into `mine` through one on this fork; a direct commit gets no checks. It skips jobs the change does not touch (`xterm patch sync` runs when an xterm patch changes), so say what stayed untested.
+- **CI:** GitHub checks are off on this fork, so nothing checks a pull request by itself. Where `AGENTS.md` leaves work to CI, run `pnpm check:changed` and the affected tests locally, put the results in the pull request, and say what stayed untested. If the xterm patch changed, also run `node config/scripts/terminal-dependencies/xterm-patches/regenerate-xterm-patches.mjs --check --work-dir=<temp dir>`.
 - **Proof:** for a component, `pnpm fixtures:shot <id>` ([fixtures](docs/agents-md-refs/component-fixtures.md)). For app behavior, the [`verify-orca`](.claude/skills/verify-orca/SKILL.md) skill. Tests and typechecks decide right or wrong; the owner judges looks.
 - **Dev builds write outside their profile:** they install agent hooks in `~/.claude` and other agents' settings. A throwaway `HOME` is not enough: start them with `verify-orca`, which sandboxes the build.
 - **Small diffs:** put our notes and scripts in new files, and edit upstream's files only when there is no other way, so merges stay easy.
@@ -25,4 +25,4 @@ pnpm install && pnpm -C mobile install --frozen-lockfile
 pnpm tc && pnpm check:changed
 ```
 
-Then merge `sync/upstream` into `mine` through a pull request. Merge, do not rebase: `mine` is published.
+Then merge `sync/upstream` into `mine`. Merge, do not rebase: `mine` is published.
