@@ -28,21 +28,19 @@ const SNAPSHOT = {
   seq: SNAPSHOT_SEQ
 }
 
-const after = <T>(ms: number, value: T): Promise<T> =>
-  new Promise((resolve) => setTimeout(() => resolve(value), ms))
 const imagesFor = (imageIds: number[]): string[] => imageIds.map((id) => `\x1b_Gimage ${id}\x1b\\`)
 
 /** A shown pane with live output queued behind a restore, which the caller starts. */
 function createShownPane(options: {
   readImages: (imageIds: number[]) => Promise<string[]>
-  snapshotMs?: number
+  snapshot?: Promise<typeof SNAPSHOT>
   runReplay?: (replay: () => Promise<void>) => Promise<void>
 }) {
   const written: string[] = []
   vi.stubGlobal('window', {
     api: {
       pty: {
-        getMainBufferSnapshot: () => after(options.snapshotMs ?? 0, SNAPSHOT),
+        getMainBufferSnapshot: () => options.snapshot ?? Promise.resolve(SNAPSHOT),
         getPlaceholderImages: (_ptyId: string, imageIds: number[]) => options.readImages(imageIds)
       }
     }
@@ -119,25 +117,36 @@ it('keeps the text and the other images when one read fails', async () => {
 })
 
 it('does not let live output overtake the snapshot while images are read', async () => {
-  // The queued output's 750 ms limit would pass in the middle of this read.
+  const snapshot = Promise.withResolvers<typeof SNAPSHOT>()
+  const imagesRead = Promise.withResolvers<void>()
   const { shown } = createShownPane({
-    snapshotMs: 600,
-    readImages: (ids) => after(400, ids.includes(7) ? [] : imagesFor(ids))
+    snapshot: snapshot.promise,
+    readImages: (ids) => imagesRead.promise.then(() => (ids.includes(7) ? [] : imagesFor(ids)))
   })
-  await vi.advanceTimersByTimeAsync(900)
+  await vi.advanceTimersByTimeAsync(600)
+  snapshot.resolve(SNAPSHOT)
+  // The queued output's 750 ms limit would pass in the middle of this read.
+  await vi.advanceTimersByTimeAsync(300)
   expect(shown()).toEqual([])
-  await vi.advanceTimersByTimeAsync(200)
+  imagesRead.resolve()
+  await vi.advanceTimersByTimeAsync(100)
   expect(shown()).toEqual(['history', 'frame', 'image 9', 'live'])
 })
 
 it('still limits how long live output waits once the images are read', async () => {
+  const snapshot = Promise.withResolvers<typeof SNAPSHOT>()
+  const imagesRead = Promise.withResolvers<void>()
   const { shown } = createShownPane({
-    snapshotMs: 600,
-    readImages: (ids) => after(400, imagesFor(ids)),
+    snapshot: snapshot.promise,
+    readImages: (ids) => imagesRead.promise.then(() => imagesFor(ids)),
     // An earlier replay that never finishes.
     runReplay: () => new Promise(() => {})
   })
-  await vi.advanceTimersByTimeAsync(1_100)
+  await vi.advanceTimersByTimeAsync(600)
+  snapshot.resolve(SNAPSHOT)
+  await vi.advanceTimersByTimeAsync(400)
+  imagesRead.resolve()
+  await vi.advanceTimersByTimeAsync(100)
   expect(shown()).toEqual([])
   await vi.advanceTimersByTimeAsync(750)
   expect(shown()).toEqual(['live'])
