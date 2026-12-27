@@ -63,6 +63,13 @@ const NON_UNIT_TEST_RUNNERS = [
     mirrors: ["'tests/tools/benchmarks/bot-chat-tree/bot-chat-tree-notices-benchmark.ts'"]
   },
   {
+    name: 'hidden-restore replays (node .claude/skills/verify-hidden-restore/scripts/check.mjs)',
+    manual: true,
+    include: ['.claude/skills/verify-hidden-restore/replay/*.spec.ts'],
+    sources: ['.claude/skills/verify-hidden-restore/replay/vitest.config.mts'],
+    mirrors: ["'.claude/skills/verify-hidden-restore/replay/*.spec.ts'"]
+  },
+  {
     name: 'mobile',
     include: ['mobile/src/**/*.test.ts', 'mobile/src/**/*.test.tsx', 'mobile/scripts/**/*.test.ts'],
     sources: ['mobile/vitest.config.ts'],
